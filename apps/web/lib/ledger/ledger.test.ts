@@ -1,0 +1,75 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { summarizeLedger, formatLedgerMoney } from "@/lib/ledger/calculations"
+import { LEDGER_STORAGE_KEY, createEmptyLedgerData, parseLedgerData, saveLedgerData } from "@/lib/ledger/storage"
+import type { LedgerEntry } from "@/lib/ledger/types"
+
+class MemoryStorage implements Storage {
+  private values = new Map<string, string>()
+  get length() { return this.values.size }
+  clear() { this.values.clear() }
+  getItem(key: string) { return this.values.get(key) ?? null }
+  key(index: number) { return Array.from(this.values.keys())[index] ?? null }
+  removeItem(key: string) { this.values.delete(key) }
+  setItem(key: string, value: string) { this.values.set(key, value) }
+}
+
+function entry(overrides: Partial<LedgerEntry> = {}): LedgerEntry {
+  return {
+    id: "ledger-1",
+    date: "2026-12-01",
+    description: "Office sale",
+    category: "Sales",
+    direction: "in",
+    amount: 125000,
+    notes: "",
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    ...overrides,
+  }
+}
+
+test("ledger summary separates money in and money out", () => {
+  const summary = summarizeLedger([
+    entry(),
+    entry({ id: "ledger-2", direction: "out", amount: 25000 }),
+  ])
+  assert.deepEqual(summary, { moneyIn: 125000, moneyOut: 25000, net: 100000, count: 2 })
+})
+
+test("ledger money formatting is in BDT", () => {
+  assert.equal(formatLedgerMoney(125050, "en"), "৳ 1,250.50")
+  assert.equal(formatLedgerMoney(125050, "bn"), "৳ ১,২৫০.৫০")
+})
+
+test("ledger storage round trip preserves entries and identities", () => {
+  const storage = new MemoryStorage()
+  const data = { version: 1 as const, entries: [entry()] }
+  saveLedgerData(storage, data)
+  assert.deepEqual(parseLedgerData(storage.getItem(LEDGER_STORAGE_KEY)!), data)
+  assert.equal(storage.length, 1)
+})
+
+test("ledger storage rejects malformed and duplicate records", () => {
+  assert.throws(() => parseLedgerData("{"))
+  assert.throws(() => parseLedgerData(JSON.stringify({ version: 2, entries: [] })))
+  assert.throws(() => parseLedgerData(JSON.stringify({
+    version: 1,
+    entries: [entry(), entry()],
+  })))
+})
+
+test("invalid amount values are rejected", () => {
+  assert.throws(() => parseLedgerData(JSON.stringify({
+    version: 1,
+    entries: [entry({ amount: -1 })],
+  })))
+  assert.throws(() => parseLedgerData(JSON.stringify({
+    version: 1,
+    entries: [entry({ amount: 1.5 })],
+  })))
+})
+
+test("empty ledger storage starts empty", () => {
+  assert.deepEqual(createEmptyLedgerData(), { version: 1, entries: [] })
+})

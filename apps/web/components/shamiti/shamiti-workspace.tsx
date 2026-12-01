@@ -1,9 +1,11 @@
 "use client"
 
 import {
+  useRef,
   useEffect,
   useMemo,
   useState,
+  type ChangeEvent,
   type FormEvent,
   type KeyboardEvent,
   type MouseEvent,
@@ -22,6 +24,7 @@ import {
   ChevronRight,
   CircleDollarSign,
   Clock3,
+  Download,
   FileSpreadsheet,
   History,
   Landmark,
@@ -29,6 +32,7 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  Upload,
   UsersRound,
   Wallet,
   X,
@@ -37,9 +41,26 @@ import {
 import { Button } from "@workspace/ui/components/button"
 import CurrentDate from "@/components/current-date"
 import DashboardGreeting from "@/components/dashboard-greeting"
+import LanguageSwitcher from "@/components/language-switcher"
+import { useLanguage } from "@/components/language-provider"
 import PrimaryNavigation from "@/components/primary-navigation"
 import ThemeToggle from "@/components/theme-toggle"
+import {
+  monthMessageKeys,
+  type TranslationKey,
+} from "@/lib/i18n/messages"
+import {
+  translateShamitiError,
+  translateWorkbookDiscrepancy,
+} from "@/lib/i18n/shamiti-messages"
 import { applyEntry, calculateSummary, getWorkbookDiscrepancies } from "@/lib/shamiti/calculations"
+import {
+  parseShamitiBackup,
+  restoreShamitiBackup,
+  serializeRawStorageSnapshot,
+  serializeShamitiBackup,
+  SHAMITI_BACKUP_MAX_BYTES,
+} from "@/lib/shamiti/backup"
 import {
   formatMoney,
   formatMoneyInput,
@@ -49,6 +70,7 @@ import {
 import {
   loadShamitiData,
   saveShamitiData,
+  SHAMITI_STORAGE_KEY,
 } from "@/lib/shamiti/storage"
 import {
   MONTHS,
@@ -67,13 +89,52 @@ type EntryDraft = {
   amount: string
 }
 
-const kindLabels: Record<EntryKind, string> = {
-  installment: "Installment",
-  acc: "ACC",
-  fine: "Manual fine",
-  "bank-deposit": "Bank deposit",
-  "cash-deposit": "Cash deposit",
-  "cheque-withdrawal": "Cheque withdrawal",
+type PendingRestore = {
+  fileName: string
+  serialized: string
+}
+
+type Notice =
+  | { type: "entry"; entryKind: EntryKind }
+  | { type: "backup" }
+  | { type: "restore" }
+  | { type: "excel" }
+
+const kindLabelKeys: Record<EntryKind, TranslationKey> = {
+  installment: "shamiti.kind.installment",
+  acc: "shamiti.kind.acc",
+  fine: "shamiti.kind.fine",
+  "bank-deposit": "shamiti.kind.bankDeposit",
+  "cash-deposit": "shamiti.kind.cashDeposit",
+  "cheque-withdrawal": "shamiti.kind.chequeWithdrawal",
+}
+
+function getMonthLabel(monthIndex: number, t: (key: TranslationKey) => string) {
+  const key = monthMessageKeys[monthIndex]
+  return t(key ?? "common.month.january")
+}
+
+function dateStamp(date = new Date()): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, "0")
+  const day = String(date.getDate()).padStart(2, "0")
+  return `${year}-${month}-${day}`
+}
+
+function downloadFile(blob: Blob, fileName: string): void {
+  const objectUrl = URL.createObjectURL(blob)
+  const link = document.createElement("a")
+  link.href = objectUrl
+  link.download = fileName
+  link.rel = "noopener"
+  document.body.appendChild(link)
+
+  try {
+    link.click()
+  } finally {
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+  }
 }
 
 const kindIcons: Record<EntryKind, LucideIcon> = {
@@ -126,6 +187,8 @@ const memberAccents = [
 ]
 
 function Brand() {
+  const { t } = useLanguage()
+
   return (
     <div className="flex items-center gap-3">
       <div className="flex size-10 items-center justify-center rounded-[15px] bg-emerald-600 text-white shadow-sm shadow-emerald-900/15">
@@ -136,7 +199,7 @@ function Brand() {
           HISAB<span className="text-emerald-600 dark:text-emerald-300">360</span>
         </p>
         <p className="mt-0.5 text-[9px] font-semibold tracking-[0.15em] text-[#8290a4] uppercase dark:text-[#92a0b6]">
-          SHAMITI 2026
+          {t("shamiti.brand")}
         </p>
       </div>
     </div>
@@ -144,20 +207,22 @@ function Brand() {
 }
 
 function Sidebar() {
+  const { t } = useLanguage()
+
   return (
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[#e0e7f1] bg-[#f7f9fd] px-5 py-7 dark:border-[#28364d] dark:bg-[#101a2b] lg:flex">
       <Brand />
       <p className="mb-3 mt-10 px-3 text-[10px] font-semibold tracking-[0.14em] text-[#8b98ac] uppercase dark:text-[#8593aa]">
-        Workspace
+        {t("common.workspace")}
       </p>
       <PrimaryNavigation active="Shamiti" />
       <div className="mt-auto rounded-2xl border border-emerald-200/70 bg-emerald-50/70 p-4 dark:border-emerald-400/15 dark:bg-emerald-400/[0.06]">
         <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-200">
           <ShieldCheck aria-hidden="true" className="size-4" />
-          <span className="text-xs font-semibold">Your records are safe</span>
+          <span className="text-xs font-semibold">{t("shamiti.safeRecords")}</span>
         </div>
         <p className="mt-2 text-[11px] leading-5 text-[#667890] dark:text-[#a7b3c8]">
-          Original workbook values stay untouched. New entries are saved on this device.
+          {t("shamiti.sourceProtection")}
         </p>
       </div>
     </aside>
@@ -172,11 +237,12 @@ function SummaryCard({
   tone,
 }: {
   icon: LucideIcon
-  label: string
+  label: TranslationKey
   value: string
-  note: string
+  note: TranslationKey
   tone: keyof typeof summaryStyles
 }) {
+  const { t } = useLanguage()
   const style = summaryStyles[tone]
 
   return (
@@ -186,7 +252,7 @@ function SummaryCard({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="text-[11px] font-semibold text-[#56677f] dark:text-[#bdc8da]">
-            {label}
+            {t(label)}
           </p>
           <p className="mt-2 break-words text-[19px] leading-tight font-bold tracking-[-0.045em] text-[#16243a] dark:text-white sm:text-[22px]">
             {value}
@@ -196,7 +262,7 @@ function SummaryCard({
           <Icon aria-hidden="true" className="size-[19px]" strokeWidth={1.9} />
         </span>
       </div>
-      <p className={`mt-2 text-[10px] leading-4 ${style.note}`}>{note}</p>
+      <p className={`mt-2 text-[10px] leading-4 ${style.note}`}>{t(note)}</p>
     </article>
   )
 }
@@ -210,12 +276,13 @@ function ActionCard({
   onClick,
 }: {
   icon: LucideIcon
-  title: string
-  detail: string
+  title: TranslationKey
+  detail: TranslationKey
   tone: "emerald" | "violet" | "amber"
   disabled: boolean
   onClick: () => void
 }) {
+  const { t } = useLanguage()
   const styles = {
     emerald:
       "border-emerald-200 bg-emerald-50/80 text-emerald-900 hover:border-emerald-300 hover:bg-emerald-100/80 dark:border-emerald-400/20 dark:bg-[#122d2d] dark:text-emerald-100 dark:hover:bg-[#183b39]",
@@ -242,9 +309,9 @@ function ActionCard({
         <Icon aria-hidden="true" className="size-[21px]" strokeWidth={2} />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-bold">{title}</span>
+        <span className="block text-sm font-bold">{t(title)}</span>
         <span className="mt-1 block text-[10px] font-medium opacity-70 sm:text-[11px]">
-          {detail}
+          {t(detail)}
         </span>
       </span>
       <ArrowRight
@@ -304,6 +371,8 @@ function MemberCard({
   index: number
   onOpen: () => void
 }) {
+  const { t } = useLanguage()
+
   return (
     <li>
       <button
@@ -321,8 +390,9 @@ function MemberCard({
             {record.name}
           </span>
           <span className="mt-1 block text-[10px] font-medium text-[#75849b] dark:text-[#a8b4c8]">
-            Share {record.serial} <span className="px-1 text-slate-300">·</span>
-            Record {record.sourceRow}
+            {t("shamiti.share", { serial: record.serial })}{" "}
+            <span className="px-1 text-slate-300">·</span>
+            {t("shamiti.record", { row: record.sourceRow })}
           </span>
         </span>
         <span className="shrink-0 text-right">
@@ -330,7 +400,7 @@ function MemberCard({
             {formatMoney(getMemberTotal(record))}
           </span>
           <span className="mt-1 block text-[9px] font-semibold tracking-wide text-emerald-700 uppercase dark:text-emerald-300">
-            View record
+            {t("shamiti.viewRecord")}
           </span>
         </span>
         <ChevronRight
@@ -343,6 +413,8 @@ function MemberCard({
 }
 
 function CloseButton({ onClick }: { onClick: () => void }) {
+  const { t } = useLanguage()
+
   return (
     <Button
       type="button"
@@ -350,7 +422,7 @@ function CloseButton({ onClick }: { onClick: () => void }) {
       size="icon"
       className="size-10 rounded-full text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10"
       onClick={onClick}
-      aria-label="Close"
+      aria-label={t("shamiti.close")}
       autoFocus
     >
       <X aria-hidden="true" className="size-5" />
@@ -420,6 +492,7 @@ function EntrySheet({
   onSubmit: (event: FormEvent<HTMLFormElement>) => void
   onCancel: () => void
 }) {
+  const { t } = useLanguage()
   const Icon = kindIcons[draft.kind]
   const needsMember =
     draft.kind === "installment" || draft.kind === "acc" || draft.kind === "fine"
@@ -435,12 +508,12 @@ function EntrySheet({
           </span>
           <div className="min-w-0">
             <h2 id={titleId} className="text-lg font-bold tracking-[-0.03em] text-[#18283f] dark:text-white">
-              {kindLabels[draft.kind]}
+              {t(kindLabelKeys[draft.kind])}
             </h2>
             <p className={`mt-1 ${colors.muted}`}>
               {draft.mode === "replace"
-                ? "Update the value for this record."
-                : "Add a new amount to the record."}
+                ? t("shamiti.entry.updateValue")
+                : t("shamiti.entry.addAmount")}
             </p>
           </div>
         </div>
@@ -450,7 +523,7 @@ function EntrySheet({
       <form className="grid gap-4" onSubmit={onSubmit}>
         {needsMember ? (
           <label className="grid gap-2 text-xs font-bold text-[#455670] dark:text-[#c1ccdd]">
-            Member / share record
+            {t("shamiti.entry.memberShare")}
             <select
               required
               value={draft.memberId ?? ""}
@@ -462,10 +535,11 @@ function EntrySheet({
               }
               className={colors.input}
             >
-              <option value="">Choose a member</option>
+              <option value="">{t("shamiti.entry.chooseMember")}</option>
               {members.map((member) => (
                 <option key={member.id} value={member.id}>
-                  {member.name} · Share {member.serial} · Record {member.sourceRow}
+                  {member.name} · {t("shamiti.share", { serial: member.serial })} ·{" "}
+                  {t("shamiti.record", { row: member.sourceRow })}
                 </option>
               ))}
             </select>
@@ -474,7 +548,7 @@ function EntrySheet({
 
         {needsMonth ? (
           <label className="grid gap-2 text-xs font-bold text-[#455670] dark:text-[#c1ccdd]">
-            Month
+            {t("common.month")}
             <select
               required
               value={draft.monthIndex === null ? "" : String(draft.monthIndex)}
@@ -487,10 +561,10 @@ function EntrySheet({
               }
               className={colors.input}
             >
-              <option value="">Choose a month</option>
+              <option value="">{t("shamiti.entry.chooseMonth")}</option>
               {MONTHS.map((month, monthIndex) => (
                 <option key={month} value={monthIndex}>
-                  {month}
+                  {getMonthLabel(monthIndex, t)}
                 </option>
               ))}
             </select>
@@ -498,7 +572,7 @@ function EntrySheet({
         ) : null}
 
         <label className="grid gap-2 text-xs font-bold text-[#455670] dark:text-[#c1ccdd]">
-          {draft.mode === "add" ? "Amount to add" : "New amount"}
+          {t(draft.mode === "add" ? "shamiti.entry.amountToAdd" : "shamiti.entry.newAmount")}
           <span className="flex h-[60px] items-center gap-2 rounded-[16px] border border-[#dce4ef] bg-white px-4 transition-colors focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/20 dark:border-[#33425b] dark:bg-[#101a2b] dark:focus-within:border-emerald-400">
             <span className="text-xl font-semibold text-emerald-700 dark:text-emerald-300">
               ৳
@@ -516,17 +590,14 @@ function EntrySheet({
               className="h-full min-w-0 flex-1 bg-transparent text-xl font-bold tabular-nums text-[#18283f] outline-none placeholder:text-[#a3afbf] dark:text-white dark:placeholder:text-[#75849b]"
             />
             <span className="text-[10px] font-semibold text-[#8290a4] dark:text-[#9aa8be]">
-              BDT
+              {t("shamiti.entry.currency")}
             </span>
           </span>
         </label>
 
         {draft.kind === "fine" ? (
           <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs leading-5 text-amber-950 dark:border-amber-400/20 dark:bg-[#2b241a] dark:text-amber-100">
-            Automatic fine calculation is off. The policy is 10% for the first
-            three months, then 15% replacing 10% (not compounding), based on
-            Total Due. Aging dates and payment allocation are not configured;
-            enter the fine manually.
+            {t("shamiti.entry.finePolicy")}
           </div>
         ) : null}
 
@@ -548,7 +619,7 @@ function EntrySheet({
             disabled={busy}
             onClick={onCancel}
           >
-            Cancel
+            {t("common.cancel")}
           </Button>
           <Button
             type="submit"
@@ -556,7 +627,7 @@ function EntrySheet({
             disabled={busy}
           >
             {busy ? <LoaderCircle /> : <Check />}
-            Save entry
+            {t("shamiti.entry.save")}
           </Button>
         </div>
       </form>
@@ -573,6 +644,8 @@ function EditButton({
   onClick: () => void
   disabled: boolean
 }) {
+  const { t } = useLanguage()
+
   return (
     <Button
       type="button"
@@ -581,7 +654,7 @@ function EditButton({
       disabled={disabled}
       onClick={onClick}
     >
-      Edit
+      {t("common.edit")}
       <span className="sr-only"> {label}</span>
     </Button>
   )
@@ -637,6 +710,7 @@ function MemberSheet({
     value: number | null,
   ) => void
 }) {
+  const { t } = useLanguage()
   const [selectedMonth, setSelectedMonth] = useState(0)
   const titleId = "shamiti-member-title"
 
@@ -653,8 +727,9 @@ function MemberSheet({
       <header className="mb-5 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-[10px] font-bold tracking-[0.13em] text-emerald-700 uppercase dark:text-emerald-300">
-            Share {record.serial} <span className="px-1 text-slate-300">·</span>
-            Record {record.sourceRow}
+            {t("shamiti.share", { serial: record.serial })}{" "}
+            <span className="px-1 text-slate-300">·</span>
+            {t("shamiti.record", { row: record.sourceRow })}
           </p>
           <h2
             id={titleId}
@@ -663,7 +738,9 @@ function MemberSheet({
             {record.name}
           </h2>
           {record.remarks ? (
-            <p className={`mt-1 ${colors.muted}`}>Note: {record.remarks}</p>
+            <p className={`mt-1 ${colors.muted}`}>
+              {t("shamiti.note", { note: record.remarks })}
+            </p>
           ) : null}
         </div>
         <CloseButton onClick={onClose} />
@@ -672,7 +749,7 @@ function MemberSheet({
       <div className="mb-4 grid grid-cols-2 gap-3">
         <div className="rounded-[18px] border border-violet-200/80 bg-violet-50 p-3.5 dark:border-violet-400/20 dark:bg-[#211d36]">
           <p className="text-[10px] font-bold text-violet-800 dark:text-violet-200">
-            ACC
+            {t("common.acc")}
           </p>
           <p className="mt-1.5 text-base font-bold text-violet-950 dark:text-white">
             {formatMoney(record.acc)}
@@ -680,7 +757,7 @@ function MemberSheet({
         </div>
         <div className="rounded-[18px] border border-emerald-200/80 bg-emerald-50 p-3.5 dark:border-emerald-400/20 dark:bg-[#112a2c]">
           <p className="text-[10px] font-bold text-emerald-800 dark:text-emerald-200">
-            Total recorded
+            {t("shamiti.entry.totalRecorded")}
           </p>
           <p className="mt-1.5 text-base font-bold text-emerald-950 dark:text-white">
             {formatMoney(getMemberTotal(record))}
@@ -691,14 +768,14 @@ function MemberSheet({
       <div className="mb-5 flex items-center justify-between gap-3 rounded-[17px] border border-[#e1e8f1] bg-white p-3 dark:border-[#2d3b53] dark:bg-[#17243a]">
         <div>
           <p className="text-xs font-bold text-[#344761] dark:text-[#e4ebf6]">
-            ACC balance
+            {t("shamiti.entry.accBalance")}
           </p>
           <p className="mt-1 text-[10px] text-[#718098] dark:text-[#a7b3c8]">
-            Separate from monthly installments
+            {t("shamiti.entry.accSeparate")}
           </p>
         </div>
         <EditButton
-          label="ACC"
+          label={t("common.acc")}
           onClick={() => onEdit("acc", null, record.acc)}
           disabled={!canEdit}
         />
@@ -707,10 +784,10 @@ function MemberSheet({
       <div className="mb-3 flex items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-bold text-[#1b2a40] dark:text-white">
-            Monthly history
+            {t("shamiti.entry.monthHistory")}
           </h3>
           <p className="mt-0.5 text-[10px] text-[#718098] dark:text-[#a7b3c8]">
-            Blank source cells show as a dash; zero is kept as zero.
+            {t("shamiti.entry.blankAndZero")}
           </p>
         </div>
         <BookOpenText
@@ -721,7 +798,7 @@ function MemberSheet({
 
       <div className="mb-3 sm:hidden">
         <label className="grid gap-1.5 text-[10px] font-bold text-[#5b6b82] dark:text-[#bdc8da]">
-          Choose month
+          {t("shamiti.entry.chooseMonth")}
           <select
             value={selectedMonth}
             onChange={(event) => setSelectedMonth(Number(event.target.value))}
@@ -729,14 +806,14 @@ function MemberSheet({
           >
             {MONTHS.map((month, monthIndex) => (
               <option key={month} value={monthIndex}>
-                {month}
+                {getMonthLabel(monthIndex, t)}
               </option>
             ))}
           </select>
         </label>
         <div className="mt-3 grid gap-2">
           <MonthValue
-            label="Installment"
+            label={t("common.installment")}
             value={installmentAt(selectedMonth)}
             tone="emerald"
             disabled={!canEdit}
@@ -745,7 +822,7 @@ function MemberSheet({
             }
           />
           <MonthValue
-            label="Manual fine"
+            label={t("shamiti.kind.fine")}
             value={fineAt(selectedMonth)}
             tone="amber"
             disabled={!canEdit}
@@ -753,7 +830,7 @@ function MemberSheet({
           />
           <div className="flex items-center justify-between rounded-xl bg-slate-100 px-3 py-2.5 text-xs dark:bg-white/[0.06]">
             <span className="font-semibold text-slate-600 dark:text-slate-300">
-              Month total
+              {t("shamiti.entry.monthTotal")}
             </span>
             <span className="font-bold tabular-nums text-slate-900 dark:text-white">
               {formatMoney(
@@ -767,10 +844,10 @@ function MemberSheet({
 
       <div className="hidden overflow-hidden rounded-[17px] border border-[#e1e8f1] bg-white sm:block dark:border-[#2d3b53] dark:bg-[#17243a]">
         <div className="grid grid-cols-[1fr_1.2fr_1.2fr_1fr] border-b border-[#e8edf4] bg-slate-50 px-3 py-2.5 text-[9px] font-bold tracking-wide text-[#718098] uppercase dark:border-[#2d3b53] dark:bg-white/[0.03] dark:text-[#9eabc0]">
-          <span>Month</span>
-          <span>Installment</span>
-          <span>Fine</span>
-          <span>Total</span>
+          <span>{t("common.month")}</span>
+          <span>{t("common.installment")}</span>
+          <span>{t("common.fine")}</span>
+          <span>{t("common.total")}</span>
         </div>
         <div className="max-h-[350px] overflow-y-auto">
           {MONTHS.map((month, monthIndex) => (
@@ -779,12 +856,12 @@ function MemberSheet({
               className="grid grid-cols-[1fr_1.2fr_1.2fr_1fr] items-center border-b border-[#edf1f6] px-3 py-2 text-[11px] last:border-0 dark:border-[#2d3b53]/70"
             >
               <span className="font-semibold text-[#42536c] dark:text-[#d4deed]">
-                {month}
+                {getMonthLabel(monthIndex, t)}
               </span>
               <span className="flex items-center justify-between gap-1 pr-1 text-emerald-800 dark:text-emerald-200">
                 {formatMoney(installmentAt(monthIndex))}
                 <EditButton
-                  label={`${month} installment`}
+                  label={`${getMonthLabel(monthIndex, t)} ${t("common.installment")}`}
                   disabled={!canEdit}
                   onClick={() =>
                     onEdit(
@@ -798,7 +875,7 @@ function MemberSheet({
               <span className="flex items-center justify-between gap-1 pr-1 text-amber-800 dark:text-amber-200">
                 {formatMoney(fineAt(monthIndex))}
                 <EditButton
-                  label={`${month} fine`}
+                  label={`${getMonthLabel(monthIndex, t)} ${t("common.fine")}`}
                   disabled={!canEdit}
                   onClick={() =>
                     onEdit("fine", monthIndex, fineAt(monthIndex))
@@ -872,11 +949,13 @@ function MonthlyCollections({
   data: ShamitiData
   summary: ReturnType<typeof calculateSummary>
 }) {
+  const { t } = useLanguage()
+
   return (
     <Disclosure
       icon={CalendarDays}
-      title="Monthly collections"
-      detail="View January–December totals"
+      title={t("shamiti.monthly.title")}
+      detail={t("shamiti.monthly.detail")}
     >
       <div className="grid grid-cols-2 gap-2.5 sm:hidden">
         {MONTHS.map((month, monthIndex) => {
@@ -887,18 +966,18 @@ function MonthlyCollections({
               className="rounded-[16px] border border-[#e2e9f2] bg-[#f9fbfe] p-3 dark:border-[#2d3b53] dark:bg-[#17243a]"
             >
               <p className="text-[11px] font-bold text-[#354861] dark:text-[#e1e8f4]">
-                {month}
+                {getMonthLabel(monthIndex, t)}
               </p>
               <p className="mt-2 text-xs font-bold text-emerald-800 dark:text-emerald-200">
                 {formatMoney(monthly?.total ?? 0)}
               </p>
               <p className="mt-1 text-[9px] leading-4 text-[#718098] dark:text-[#a7b3c8]">
-                Installment {formatMoney(monthly?.installments ?? 0)}
+                {t("common.installment")} {formatMoney(monthly?.installments ?? 0)}
                 <br />
-                Fine {formatMoney(monthly?.fine ?? 0)}
+                {t("common.fine")} {formatMoney(monthly?.fine ?? 0)}
               </p>
               <p className="mt-1.5 border-t border-[#e4eaf2] pt-1.5 text-[9px] text-[#8290a4] dark:border-[#33425b] dark:text-[#9aa8be]">
-                Workbook {formatMoney(data.sourceMonthlyCollectionTotals[monthIndex] ?? null)}
+                {t("shamiti.monthly.workbookTotal")} {formatMoney(data.sourceMonthlyCollectionTotals[monthIndex] ?? null)}
               </p>
             </article>
           )
@@ -909,11 +988,11 @@ function MonthlyCollections({
         <table className="w-full min-w-[560px] text-left text-xs">
           <thead>
             <tr className="border-b border-[#e7edf5] text-[10px] font-bold tracking-wide text-[#74839a] uppercase dark:border-[#2d3b53] dark:text-[#9eabc0]">
-              <th className="px-3 py-3">Month</th>
-              <th className="px-3 py-3">Installment</th>
-              <th className="px-3 py-3">Fine</th>
-              <th className="px-3 py-3">Total collection</th>
-              <th className="px-3 py-3">Workbook total</th>
+              <th className="px-3 py-3">{t("common.month")}</th>
+              <th className="px-3 py-3">{t("common.installment")}</th>
+              <th className="px-3 py-3">{t("common.fine")}</th>
+              <th className="px-3 py-3">{t("shamiti.monthly.totalCollection")}</th>
+              <th className="px-3 py-3">{t("shamiti.monthly.workbookTotal")}</th>
             </tr>
           </thead>
           <tbody>
@@ -925,7 +1004,7 @@ function MonthlyCollections({
                   className="border-b border-[#edf1f6] last:border-0 dark:border-[#2d3b53]/70"
                 >
                   <th className="px-3 py-3 font-semibold text-[#42536c] dark:text-[#d4deed]">
-                    {month}
+                    {getMonthLabel(monthIndex, t)}
                   </th>
                   <td className="px-3 py-3 text-emerald-800 dark:text-emerald-200">
                     {formatMoney(monthly?.installments ?? 0)}
@@ -943,7 +1022,9 @@ function MonthlyCollections({
               )
             })}
             <tr className="bg-slate-50 font-bold dark:bg-white/[0.04]">
-              <th className="px-3 py-3 text-[#293a53] dark:text-white">Year total</th>
+              <th className="px-3 py-3 text-[#293a53] dark:text-white">
+                {t("common.yearTotal")}
+              </th>
               <td className="px-3 py-3 text-emerald-800 dark:text-emerald-200">
                 {formatMoney(summary.totalInstallments)}
               </td>
@@ -973,6 +1054,8 @@ function MonthlyBankMobile({
   canEdit: boolean
   onEdit: (kind: EntryKind, monthIndex: number, value: number | null) => void
 }) {
+  const { t } = useLanguage()
+
   return (
     <div className="space-y-2 sm:hidden">
       {MONTHS.map((month, monthIndex) => {
@@ -986,42 +1069,42 @@ function MonthlyBankMobile({
           >
             <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 px-3 [&::-webkit-details-marker]:hidden">
               <span className="text-xs font-bold text-[#354861] dark:text-[#e1e8f4]">
-                {month}
+                {getMonthLabel(monthIndex, t)}
               </span>
               <span className="text-[10px] text-[#718098] dark:text-[#a7b3c8]">
-                Bank {formatMoney(bank?.deposit ?? null)}
+                {t("common.bankDeposit")} {formatMoney(bank?.deposit ?? null)}
               </span>
               <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-slate-400" />
             </summary>
             <div className="grid gap-2 border-t border-[#e4eaf2] p-3 dark:border-[#33425b]">
               <MobileBankValue
-                label="Bank deposit"
+                label={t("common.bankDeposit")}
                 value={bank?.deposit ?? null}
                 disabled={!canEdit}
                 onEdit={() => onEdit("bank-deposit", monthIndex, bank?.deposit ?? null)}
               />
               <MobileBankValue
-                label="Cash deposit"
+                label={t("common.cashDeposit")}
                 value={cash}
                 disabled={!canEdit}
                 onEdit={() => onEdit("cash-deposit", monthIndex, cash)}
               />
               <MobileBankValue
-                label="Cheque withdrawal"
+                label={t("common.chequeWithdrawal")}
                 value={cheque}
                 disabled={!canEdit}
                 onEdit={() => onEdit("cheque-withdrawal", monthIndex, cheque)}
               />
               <p className="px-1 text-[10px] text-[#718098] dark:text-[#a7b3c8]">
-                Bank cash component {formatMoney(bank?.cashComponent ?? null)}
+                {t("shamiti.bank.cashComponent")} {formatMoney(bank?.cashComponent ?? null)}
                 {" · "}
-                Personal deposit {formatMoney(bank?.personalDeposit ?? null)}
+                {t("shamiti.bank.personalDeposit")} {formatMoney(bank?.personalDeposit ?? null)}
                 {" · "}
-                Balance {formatMoney(bank?.calculatedBalance ?? null)}
+                {t("common.balance")} {formatMoney(bank?.calculatedBalance ?? null)}
               </p>
               {bank?.remarks ? (
                 <p className="px-1 text-[10px] text-[#718098] dark:text-[#a7b3c8]">
-                  Remark: {bank.remarks}
+                  {t("common.remark")}: {bank.remarks}
                 </p>
               ) : null}
             </div>
@@ -1069,27 +1152,29 @@ function BankAndCash({
   canEdit: boolean
   onEdit: (kind: EntryKind, monthIndex: number, value: number | null) => void
 }) {
+  const { t } = useLanguage()
+
   return (
     <Disclosure
       icon={Landmark}
-      title="Bank & cash"
-      detail="Deposits, withdrawals, balance and remarks"
+      title={t("shamiti.bank.title")}
+      detail={t("shamiti.bank.detail")}
     >
       <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-        <FinanceMiniCard label="Bank deposits" value={formatMoney(summary.bankDeposits)} tone="emerald" />
+        <FinanceMiniCard label={t("shamiti.bank.deposits")} value={formatMoney(summary.bankDeposits)} tone="emerald" />
         <FinanceMiniCard
-          label="Cash deposits"
+          label={t("shamiti.bank.cashDeposits")}
           value={formatMoney(summary.cashDeposits)}
           note={data.cashDepositRemark}
           tone="violet"
         />
         <FinanceMiniCard
-          label="Cheque withdrawals"
+          label={t("shamiti.bank.chequeWithdrawals")}
           value={formatMoney(summary.chequeWithdrawals)}
           note={data.chequeWithdrawalRemark}
           tone="rose"
         />
-        <FinanceMiniCard label="Net balance" value={formatMoney(summary.netBalance)} tone="amber" />
+        <FinanceMiniCard label={t("shamiti.bank.netBalance")} value={formatMoney(summary.netBalance)} tone="amber" />
       </div>
 
       <MonthlyBankMobile data={data} canEdit={canEdit} onEdit={onEdit} />
@@ -1098,11 +1183,11 @@ function BankAndCash({
         <table className="w-full min-w-[720px] text-left text-xs">
           <thead>
             <tr className="border-b border-[#e7edf5] text-[10px] font-bold tracking-wide text-[#74839a] uppercase dark:border-[#2d3b53] dark:text-[#9eabc0]">
-              <th className="px-3 py-3">Month</th>
-              <th className="px-3 py-3">Bank deposit</th>
-              <th className="px-3 py-3">Cash deposit</th>
-              <th className="px-3 py-3">Cheque withdrawal</th>
-              <th className="px-3 py-3">Bank balance</th>
+              <th className="px-3 py-3">{t("common.month")}</th>
+              <th className="px-3 py-3">{t("common.bankDeposit")}</th>
+              <th className="px-3 py-3">{t("common.cashDeposit")}</th>
+              <th className="px-3 py-3">{t("common.chequeWithdrawal")}</th>
+              <th className="px-3 py-3">{t("shamiti.bank.balance")}</th>
             </tr>
           </thead>
           <tbody>
@@ -1116,11 +1201,11 @@ function BankAndCash({
                   className="border-b border-[#edf1f6] last:border-0 dark:border-[#2d3b53]/70"
                 >
                   <th className="px-3 py-2.5 font-semibold text-[#42536c] dark:text-[#d4deed]">
-                    {month}
+                    {getMonthLabel(monthIndex, t)}
                   </th>
                   <td className="px-3 py-1.5">
                     <BankTableValue
-                      label={`${month} bank deposit`}
+                      label={`${getMonthLabel(monthIndex, t)} ${t("common.bankDeposit")}`}
                       value={bank?.deposit ?? null}
                       disabled={!canEdit}
                       onEdit={() => onEdit("bank-deposit", monthIndex, bank?.deposit ?? null)}
@@ -1128,7 +1213,7 @@ function BankAndCash({
                   </td>
                   <td className="px-3 py-1.5">
                     <BankTableValue
-                      label={`${month} cash deposit`}
+                      label={`${getMonthLabel(monthIndex, t)} ${t("common.cashDeposit")}`}
                       value={cash}
                       disabled={!canEdit}
                       onEdit={() => onEdit("cash-deposit", monthIndex, cash)}
@@ -1136,7 +1221,7 @@ function BankAndCash({
                   </td>
                   <td className="px-3 py-1.5">
                     <BankTableValue
-                      label={`${month} cheque withdrawal`}
+                      label={`${getMonthLabel(monthIndex, t)} ${t("common.chequeWithdrawal")}`}
                       value={cheque}
                       disabled={!canEdit}
                       onEdit={() => onEdit("cheque-withdrawal", monthIndex, cheque)}
@@ -1154,7 +1239,7 @@ function BankAndCash({
 
       <details className="mt-4 rounded-[16px] border border-[#e2e9f2] bg-[#f9fbfe] dark:border-[#2d3b53] dark:bg-[#17243a]">
         <summary className="flex min-h-12 cursor-pointer items-center justify-between gap-2 px-3 text-xs font-bold text-[#42536c] dark:text-[#d4deed] [&::-webkit-details-marker]:hidden">
-          Original dated bank ledger
+          {t("shamiti.bank.originalLedger")}
           <ChevronDown aria-hidden="true" className="size-4 text-slate-400" />
         </summary>
         <div className="border-t border-[#e4eaf2] p-3 dark:border-[#33425b]">
@@ -1165,15 +1250,17 @@ function BankAndCash({
                 className="rounded-xl bg-white p-3 text-xs dark:bg-[#101a2b]"
               >
                 <p className="font-bold text-[#354861] dark:text-white">
-                  {row.date ?? "Undated"} · Excel row {row.sourceRow}
+                  {row.date ?? t("shamiti.bank.undated")} ·{" "}
+                  {t("shamiti.bank.excelRow", { row: row.sourceRow })}
                 </p>
                 <p className="mt-1 text-[#718098] dark:text-[#a7b3c8]">
-                  Deposit {formatMoney(row.deposit)} · Withdrawal{" "}
-                  {formatMoney(row.withdrawal)} · Balance {formatMoney(row.balance)}
+                  {t("common.deposit")} {formatMoney(row.deposit)} ·{" "}
+                  {t("common.withdrawal")} {formatMoney(row.withdrawal)} ·{" "}
+                  {t("common.balance")} {formatMoney(row.balance)}
                 </p>
                 {row.remarks ? (
                   <p className="mt-1 text-[#718098] dark:text-[#a7b3c8]">
-                    Remark: {row.remarks}
+                    {t("common.remark")}: {row.remarks}
                   </p>
                 ) : null}
               </article>
@@ -1183,14 +1270,14 @@ function BankAndCash({
             <table className="w-full min-w-[700px] text-left text-[11px]">
               <thead>
                 <tr className="border-b border-[#e7edf5] text-[9px] font-bold tracking-wide text-[#74839a] uppercase dark:border-[#2d3b53] dark:text-[#9eabc0]">
-                  <th className="px-2 py-2">Row</th>
-                  <th className="px-2 py-2">Date</th>
-                  <th className="px-2 py-2">Opening</th>
-                  <th className="px-2 py-2">Withdrawal</th>
-                  <th className="px-2 py-2">Balance</th>
-                  <th className="px-2 py-2">Deposit</th>
-                  <th className="px-2 py-2">Running total</th>
-                  <th className="px-2 py-2">Remarks</th>
+                  <th className="px-2 py-2">{t("common.row")}</th>
+                  <th className="px-2 py-2">{t("common.date")}</th>
+                  <th className="px-2 py-2">{t("shamiti.bank.opening")}</th>
+                  <th className="px-2 py-2">{t("common.withdrawal")}</th>
+                  <th className="px-2 py-2">{t("common.balance")}</th>
+                  <th className="px-2 py-2">{t("common.deposit")}</th>
+                  <th className="px-2 py-2">{t("shamiti.bank.runningTotal")}</th>
+                  <th className="px-2 py-2">{t("common.remarks")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1213,9 +1300,13 @@ function BankAndCash({
             </table>
           </div>
           <p className="mt-2 text-[10px] text-[#718098] dark:text-[#a7b3c8]">
-            Template rows retained: {data.bankLedgerTemplateRows.join(", ")}.
+            {t("shamiti.bank.templatesRetained", {
+              rows: data.bankLedgerTemplateRows.join(", "),
+            })}
             {data.sourceReportedBalanceBeforeCash !== null
-              ? ` Workbook balance before cash adjustment: ${formatMoney(data.sourceReportedBalanceBeforeCash)}.`
+              ? ` ${t("shamiti.bank.balanceBeforeCash", {
+                  amount: formatMoney(data.sourceReportedBalanceBeforeCash),
+                })}`
               : ""}
           </p>
         </div>
@@ -1273,22 +1364,28 @@ function FinanceMiniCard({
 }
 
 function TransactionHistory({ data }: { data: ShamitiData }) {
+  const { locale, t } = useLanguage()
   const transactions = [...data.transactionHistory].reverse()
 
   return (
     <Disclosure
       icon={History}
-      title="Recent activity"
+      title={t("shamiti.history.title")}
       detail={
         transactions.length === 0
-          ? "No entries added yet"
-          : `${transactions.length} saved ${transactions.length === 1 ? "entry" : "entries"}`
+          ? t("shamiti.history.emptyCount")
+          : t(
+              transactions.length === 1
+                ? "shamiti.history.oneEntry"
+                : "shamiti.history.manyEntries",
+              { count: transactions.length },
+            )
       }
     >
       {transactions.length === 0 ? (
         <EmptyState
-          title="Your activity will appear here"
-          detail="Installments, ACC, and manual fines you save will be listed here."
+          title={t("shamiti.history.emptyTitle")}
+          detail={t("shamiti.history.emptyDetail")}
         />
       ) : (
         <ul className="divide-y divide-[#e9eef5] dark:divide-[#2d3b53]">
@@ -1307,19 +1404,22 @@ function TransactionHistory({ data }: { data: ShamitiData }) {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-xs font-bold text-[#354861] dark:text-[#e1e8f4]">
-                    {kindLabels[entry.kind]} ·{" "}
-                    {entry.mode === "add" ? "added" : "edited"}
+                    {t(kindLabelKeys[entry.kind])} ·{" "}
+                    {t(entry.mode === "add" ? "shamiti.history.added" : "shamiti.history.edited")}
                   </span>
                   <span className="mt-1 block truncate text-[10px] text-[#718098] dark:text-[#a7b3c8]">
                     {member
-                      ? `${member.name} · Share ${member.serial} · Record ${member.sourceRow}`
-                      : "Bank / cash record"}
+                      ? `${member.name} · ${t("shamiti.share", { serial: member.serial })} · ${t("shamiti.record", { row: member.sourceRow })}`
+                      : t("shamiti.history.bankCashRecord")}
                     {entry.monthIndex === null
                       ? ""
-                      : ` · ${MONTHS[entry.monthIndex]}`}
+                      : ` · ${getMonthLabel(entry.monthIndex, t)}`}
                   </span>
                   <span className="mt-1 block text-[9px] text-[#8b99ae] dark:text-[#8795aa]">
-                    {new Date(entry.createdAt).toLocaleString()}
+                    {new Intl.DateTimeFormat(locale === "bn" ? "bn-BD" : "en-BD", {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    }).format(new Date(entry.createdAt))}
                   </span>
                 </span>
                 <span className="shrink-0 text-right">
@@ -1344,11 +1444,12 @@ export default function ShamitiWorkspace({
 }: {
   initialData: ShamitiData
 }) {
+  const { t } = useLanguage()
   const [data, setData] = useState(initialData)
   const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<Notice | null>(null)
   const [search, setSearch] = useState("")
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [memberOpen, setMemberOpen] = useState(false)
@@ -1356,6 +1457,10 @@ export default function ShamitiWorkspace({
   const [draft, setDraft] = useState<EntryDraft | null>(null)
   const [returnToMember, setReturnToMember] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [transferBusy, setTransferBusy] = useState(false)
+  const [transferError, setTransferError] = useState<string | null>(null)
+  const [pendingRestore, setPendingRestore] = useState<PendingRestore | null>(null)
+  const restoreInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     try {
@@ -1457,7 +1562,7 @@ export default function ShamitiWorkspace({
       const nextData = applyEntry(data, command)
       saveShamitiData(window.localStorage, nextData)
       setData(nextData)
-      setNotice(`${kindLabels[draft.kind]} saved on this device.`)
+      setNotice({ type: "entry", entryKind: draft.kind })
       setDraft(null)
       if (returnToMember) {
         setMemberOpen(true)
@@ -1479,6 +1584,155 @@ export default function ShamitiWorkspace({
 
   function startQuickEntry(kind: EntryKind) {
     startEntry(kind)
+  }
+
+  function downloadBackup(): void {
+    setTransferError(null)
+    setNotice(null)
+    setTransferBusy(true)
+
+    try {
+      const currentData = loadShamitiData(window.localStorage, initialData)
+      const serialized = serializeShamitiBackup(currentData, initialData)
+      const fileName = `hisab360-shamiti-backup-2026-${dateStamp()}.json`
+      downloadFile(
+        new Blob([serialized], { type: "application/json;charset=utf-8" }),
+        fileName,
+      )
+      setNotice({ type: "backup" })
+    } catch (error) {
+      setTransferError(
+        error instanceof Error ? error.message : "The backup could not be downloaded.",
+      )
+    } finally {
+      setTransferBusy(false)
+    }
+  }
+
+  async function handleBackupSelection(
+    event: ChangeEvent<HTMLInputElement>,
+  ): Promise<void> {
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    input.value = ""
+    if (!file) {
+      return
+    }
+
+    setTransferError(null)
+    setNotice(null)
+    setPendingRestore(null)
+    if (file.size > SHAMITI_BACKUP_MAX_BYTES) {
+      setTransferError("Backup files must be 5 MB or smaller.")
+      return
+    }
+
+    setTransferBusy(true)
+    try {
+      const serialized = await file.text()
+      parseShamitiBackup(serialized, initialData)
+      setPendingRestore({ fileName: file.name, serialized })
+    } catch (error) {
+      setTransferError(
+        error instanceof Error
+          ? error.message
+          : "The selected backup could not be read.",
+      )
+    } finally {
+      setTransferBusy(false)
+    }
+  }
+
+  function confirmRestore(): void {
+    if (!pendingRestore) {
+      return
+    }
+
+    setTransferBusy(true)
+    setTransferError(null)
+    setNotice(null)
+
+    try {
+      const storage = window.localStorage
+      const currentRawValue = storage.getItem(SHAMITI_STORAGE_KEY)
+      const restoreTime = new Date()
+      const exportedAt = restoreTime.toISOString()
+      let beforeRestoreBackup: string
+      let beforeRestoreFileName: string
+
+      try {
+        const currentData = loadShamitiData(storage, initialData)
+        beforeRestoreBackup = serializeShamitiBackup(
+          currentData,
+          initialData,
+          exportedAt,
+        )
+        beforeRestoreFileName = `hisab360-shamiti-pre-restore-backup-2026-${dateStamp(restoreTime)}.json`
+      } catch {
+        if (currentRawValue === null) {
+          throw new Error(
+            "Current Shamiti data could not be read, so restore was cancelled.",
+          )
+        }
+        beforeRestoreBackup = serializeRawStorageSnapshot(
+          currentRawValue,
+          exportedAt,
+        )
+        beforeRestoreFileName = `hisab360-shamiti-pre-restore-raw-2026-${dateStamp(restoreTime)}.json`
+      }
+
+      downloadFile(
+        new Blob([beforeRestoreBackup], {
+          type: "application/json;charset=utf-8",
+        }),
+        beforeRestoreFileName,
+      )
+
+      const restoredData = restoreShamitiBackup(
+        storage,
+        pendingRestore.serialized,
+        initialData,
+        currentRawValue,
+      )
+      setData(restoredData)
+      setLoadError(null)
+      setPendingRestore(null)
+      setNotice({ type: "restore" })
+    } catch (error) {
+      setTransferError(
+        error instanceof Error ? error.message : "The backup could not be restored.",
+      )
+    } finally {
+      setTransferBusy(false)
+    }
+  }
+
+  async function exportExcel(): Promise<void> {
+    setTransferError(null)
+    setNotice(null)
+    setTransferBusy(true)
+
+    try {
+      const currentData = loadShamitiData(window.localStorage, initialData)
+      const { createShamitiExcelWorkbook, SHAMITI_EXCEL_MIME } =
+        await import("@/lib/shamiti/excel-export")
+      const workbook = createShamitiExcelWorkbook(currentData)
+      const workbookBuffer = new ArrayBuffer(workbook.byteLength)
+      new Uint8Array(workbookBuffer).set(workbook)
+      downloadFile(
+        new Blob([workbookBuffer], { type: SHAMITI_EXCEL_MIME }),
+        `hisab360-shamiti-2026-${dateStamp()}.xlsx`,
+      )
+      setNotice({ type: "excel" })
+    } catch (error) {
+      setTransferError(
+        error instanceof Error
+          ? error.message
+          : "The Excel workbook could not be exported.",
+      )
+    } finally {
+      setTransferBusy(false)
+    }
   }
 
   const sheetRecord =
@@ -1512,10 +1766,10 @@ export default function ShamitiWorkspace({
             </div>
             <div className="hidden lg:block">
               <p className="text-[10px] font-bold tracking-[0.14em] text-[#8492a7] uppercase dark:text-[#8f9db3]">
-                Shamiti workspace
+                {t("shamiti.status.workspace")}
               </p>
               <h1 className="mt-1 text-xl font-bold tracking-[-0.035em] text-[#1b2a40] dark:text-white">
-                Shamiti 2026
+                {t("shamiti.title")}
               </h1>
             </div>
             <div className="ml-auto flex items-center gap-2">
@@ -1524,6 +1778,7 @@ export default function ShamitiWorkspace({
                 <CurrentDate />
               </div>
               <ThemeToggle />
+              <LanguageSwitcher />
             </div>
           </header>
 
@@ -1532,24 +1787,24 @@ export default function ShamitiWorkspace({
               <div className="min-w-0">
                 <span className="inline-flex items-center gap-2 rounded-full border border-emerald-300/20 bg-emerald-300/10 px-3 py-1.5 text-[10px] font-bold tracking-wide text-emerald-100">
                   <span className="size-1.5 rounded-full bg-emerald-300" />
-                  2026 SHARE LEDGER
+                  {t("shamiti.status.shareLedger")}
                 </span>
                 <p className="mt-4 text-sm font-medium text-slate-300">
                   <DashboardGreeting />
                 </p>
                 <h2 className="mt-1 text-[24px] leading-tight font-bold tracking-[-0.04em] sm:text-[30px]">
-                  Shamiti 2026
+                  {t("shamiti.title")}
                 </h2>
                 <p className="mt-2 max-w-xl text-xs leading-5 text-slate-300">
-                  Your share records, collections and monthly history in one clear place.
+                  {t("shamiti.status.description")}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.06] px-3.5 py-3 text-[10px] font-medium text-slate-200">
                 <ShieldCheck aria-hidden="true" className="size-4 text-emerald-300" />
                 <span>
-                  Source workbook
+                  {t("shamiti.status.sourceWorkbook")}
                   <span className="mt-0.5 block text-[9px] text-slate-400">
-                    Original values protected
+                    {t("shamiti.status.originalValuesProtected")}
                   </span>
                 </span>
               </div>
@@ -1563,10 +1818,12 @@ export default function ShamitiWorkspace({
             >
               <AlertCircle aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
               <div>
-                <p className="font-bold">Saved changes could not be loaded</p>
-                <p className="mt-1 text-xs leading-5">{loadError}</p>
+                <p className="font-bold">{t("shamiti.status.savedChangesFailed")}</p>
                 <p className="mt-1 text-xs leading-5">
-                  Workbook data is still viewable. Editing is disabled to protect saved data.
+                  {translateShamitiError(loadError, t, "shamiti.errors.savedDataInvalid")}
+                </p>
+                <p className="mt-1 text-xs leading-5">
+                  {t("shamiti.status.workbookStillViewable")}
                 </p>
               </div>
             </div>
@@ -1576,7 +1833,7 @@ export default function ShamitiWorkspace({
               className="mb-4 flex items-center gap-2 rounded-[18px] border border-[#dfe7f1] bg-white p-3 text-xs font-medium text-[#60718a] dark:border-[#293850] dark:bg-[#141f32] dark:text-[#c0cadd]"
             >
               <LoaderCircle aria-hidden="true" className="size-4" />
-              Loading your saved records…
+              {t("shamiti.status.loading")}
             </div>
           ) : null}
 
@@ -1587,7 +1844,17 @@ export default function ShamitiWorkspace({
               className="mb-4 flex items-center gap-2 rounded-[16px] border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-xs font-semibold text-emerald-900 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08] dark:text-emerald-100"
             >
               <Check aria-hidden="true" className="size-4" />
-              {notice}
+              {notice.type === "entry"
+                ? t("shamiti.notice.entrySaved", {
+                    kind: t(kindLabelKeys[notice.entryKind]),
+                  })
+                : t(
+                    notice.type === "backup"
+                      ? "shamiti.notice.backupDownloaded"
+                      : notice.type === "restore"
+                        ? "shamiti.notice.backupRestored"
+                        : "shamiti.notice.excelDownloaded",
+                  )}
             </p>
           ) : null}
 
@@ -1596,42 +1863,45 @@ export default function ShamitiWorkspace({
               role="alert"
               className="mb-4 rounded-[18px] border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950 dark:border-amber-400/20 dark:bg-[#2b241a] dark:text-amber-100"
             >
-              <p className="font-bold">Workbook reconciliation needs review</p>
+              <p className="font-bold">{t("shamiti.status.reconciliation")}</p>
               <ul className="mt-2 list-inside list-disc leading-5">
                 {discrepancies.map((issue) => (
-                  <li key={issue}>{issue}</li>
+                  <li key={issue}>{translateWorkbookDiscrepancy(issue, t)}</li>
                 ))}
               </ul>
             </div>
           ) : null}
 
-          <section aria-label="Financial summary" className="mb-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
+          <section aria-labelledby="shamiti-summary-heading" className="mb-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
+            <h2 id="shamiti-summary-heading" className="sr-only">
+              {t("dashboard.financialSummary")}
+            </h2>
             <SummaryCard
               icon={Wallet}
-              label="Total collection"
+              label="shamiti.summary.totalCollection"
               value={formatMoney(summary.grandTotal)}
-              note="Installments + ACC + fine"
+              note="shamiti.summary.collectionBreakdown"
               tone="emerald"
             />
             <SummaryCard
               icon={CircleDollarSign}
-              label="Total fine"
+              label="shamiti.summary.totalFine"
               value={formatMoney(summary.totalFine)}
-              note="Manual fine entries"
+              note="shamiti.summary.manualFine"
               tone="amber"
             />
             <SummaryCard
               icon={BadgeDollarSign}
-              label="ACC"
+              label="shamiti.kind.acc"
               value={formatMoney(summary.totalAcc)}
-              note="Separate share amount"
+              note="shamiti.summary.separateShare"
               tone="violet"
             />
             <SummaryCard
               icon={UsersRound}
-              label="Total records"
+              label="shamiti.summary.totalRecords"
               value={String(summary.totalRecords)}
-              note="Each share stays distinct"
+              note="shamiti.summary.recordsDistinct"
               tone="blue"
             />
           </section>
@@ -1639,9 +1909,9 @@ export default function ShamitiWorkspace({
           <section className={`${colors.panel} mb-6 p-4 sm:p-5`}>
             <div className="mb-3 flex items-center justify-between gap-3">
               <div>
-                <h2 className={colors.heading}>Quick actions</h2>
+                <h2 className={colors.heading}>{t("shamiti.actions.title")}</h2>
                 <p className={`mt-0.5 ${colors.muted}`}>
-                  What would you like to record?
+                  {t("shamiti.actions.prompt")}
                 </p>
               </div>
               <Plus aria-hidden="true" className="size-5 text-emerald-600 dark:text-emerald-300" />
@@ -1649,24 +1919,24 @@ export default function ShamitiWorkspace({
             <div className="grid gap-2.5 sm:grid-cols-3 sm:gap-3">
               <ActionCard
                 icon={ArrowDownLeft}
-                title="Installment"
-                detail="Add monthly payment"
+                title="shamiti.kind.installment"
+                detail="shamiti.actions.addMonthlyPayment"
                 tone="emerald"
                 disabled={!canEdit}
                 onClick={() => startQuickEntry("installment")}
               />
               <ActionCard
                 icon={BadgeDollarSign}
-                title="ACC"
-                detail="Add separate share amount"
+                title="shamiti.kind.acc"
+                detail="shamiti.actions.addSeparateShare"
                 tone="violet"
                 disabled={!canEdit}
                 onClick={() => startQuickEntry("acc")}
               />
               <ActionCard
                 icon={CircleDollarSign}
-                title="Manual fine"
-                detail="Enter a fine amount"
+                title="shamiti.kind.fine"
+                detail="shamiti.actions.enterFine"
                 tone="amber"
                 disabled={!canEdit}
                 onClick={() => startQuickEntry("fine")}
@@ -1679,34 +1949,34 @@ export default function ShamitiWorkspace({
               <div>
                 <SectionHeading
                   icon={UsersRound}
-                  title="Members & shares"
-                  detail={`${filteredRecords.length} separate share records`}
+                  title={t("shamiti.members.title")}
+                  detail={t("shamiti.members.count", { count: filteredRecords.length })}
                 />
               </div>
               <span className="rounded-full bg-violet-50 px-3 py-1.5 text-[10px] font-bold text-violet-800 dark:bg-violet-400/10 dark:text-violet-200">
-                Duplicate names stay separate
+                {t("shamiti.members.duplicates")}
               </span>
             </div>
 
             <label className="mb-4 flex h-12 items-center gap-2.5 rounded-[15px] border border-[#dce4ef] bg-[#f8faff] px-3.5 transition-colors focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/15 dark:border-[#33425b] dark:bg-[#101a2b] dark:focus-within:border-emerald-400">
               <Search aria-hidden="true" className="size-[18px] shrink-0 text-[#7d8ca2] dark:text-[#a6b3c9]" />
-              <span className="sr-only">Search member names</span>
+              <span className="sr-only">{t("shamiti.members.searchLabel")}</span>
               <input
                 type="search"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search by member name"
+                placeholder={t("shamiti.members.searchPlaceholder")}
                 className="h-full min-w-0 flex-1 bg-transparent text-sm font-medium text-[#263750] outline-none placeholder:text-[#91a0b4] dark:text-white dark:placeholder:text-[#8190a7]"
               />
               <span className="hidden text-[10px] font-semibold text-[#8b99ae] sm:inline">
-                {filteredRecords.length} records
+                {t("shamiti.members.recordsCount", { count: filteredRecords.length })}
               </span>
             </label>
 
             {visibleRecords.length === 0 ? (
               <EmptyState
-                title="No member found"
-                detail="Try another name. Share records are never merged."
+                title={t("shamiti.members.noneFound")}
+                detail={t("shamiti.members.tryAnother")}
               />
             ) : (
               <ul className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
@@ -1728,7 +1998,9 @@ export default function ShamitiWorkspace({
                 className="mt-3 h-11 w-full rounded-xl text-xs font-bold text-emerald-800 hover:bg-emerald-50 dark:text-emerald-200 dark:hover:bg-emerald-400/[0.08]"
                 onClick={() => setShowAllMembers((current) => !current)}
               >
-                {showAllMembers ? "Show fewer members" : `View all ${filteredRecords.length} records`}
+                {showAllMembers
+                  ? t("shamiti.members.showFewer")
+                  : t("shamiti.members.viewAll", { count: filteredRecords.length })}
                 <ChevronDown
                   aria-hidden="true"
                   className={`size-4 transition-transform ${showAllMembers ? "rotate-180" : ""}`}
@@ -1750,22 +2022,86 @@ export default function ShamitiWorkspace({
             <TransactionHistory data={data} />
           </div>
 
+          <div className="mt-3">
+            <Disclosure
+              icon={ShieldCheck}
+              title={t("shamiti.protection.title")}
+              detail={t("shamiti.protection.detail")}
+            >
+              <p className={colors.muted}>
+                {t("shamiti.protection.description")}
+              </p>
+              <div className="mt-4 grid gap-2.5 sm:grid-cols-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={!loaded || transferBusy}
+                  onClick={downloadBackup}
+                  className="h-12 min-w-0 justify-start gap-2 rounded-xl border-emerald-200 bg-emerald-50/70 px-3 text-xs font-bold whitespace-normal text-emerald-900 hover:bg-emerald-100 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08] dark:text-emerald-100 dark:hover:bg-emerald-400/[0.14]"
+                >
+                  {transferBusy ? (
+                    <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+                  ) : (
+                    <Download aria-hidden="true" className="size-4" />
+                  )}
+                  {t("shamiti.protection.downloadBackup")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={!loaded || transferBusy}
+                  onClick={() => restoreInputRef.current?.click()}
+                  className="h-12 min-w-0 justify-start gap-2 rounded-xl px-3 text-xs font-bold whitespace-normal"
+                >
+                  <Upload aria-hidden="true" className="size-4" />
+                  {t("shamiti.protection.restoreBackup")}
+                </Button>
+                <input
+                  ref={restoreInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  aria-label={t("shamiti.protection.chooseFile")}
+                  className="sr-only"
+                  onChange={handleBackupSelection}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={!canEdit || transferBusy}
+                  onClick={exportExcel}
+                  className="h-12 min-w-0 justify-start gap-2 rounded-xl px-3 text-xs font-bold whitespace-normal"
+                >
+                  <FileSpreadsheet aria-hidden="true" className="size-4" />
+                  {t("shamiti.protection.exportExcel")}
+                </Button>
+              </div>
+              {transferError ? (
+                <p
+                  role="alert"
+                  className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-200"
+                >
+                  {translateShamitiError(transferError, t, "shamiti.errors.backupTransferFailed")}
+                </p>
+              ) : null}
+            </Disclosure>
+          </div>
+
           <footer className="mt-5">
             <details className="rounded-[17px] border border-[#dfe6f0] bg-white/65 px-4 py-3 text-[10px] dark:border-[#293850] dark:bg-[#141f32]/70">
               <summary className="flex cursor-pointer items-center justify-between gap-2 font-bold text-[#64748b] dark:text-[#afbdd1]">
-                Workbook source details
+                {t("shamiti.protection.sourceDetails")}
                 <FileSpreadsheet aria-hidden="true" className="size-4" />
               </summary>
               <p className="mt-2 break-all leading-5 text-[#75849b] dark:text-[#9eabc0]">
                 {data.sourceWorkbook}
                 <br />
-                Worksheet: 2026
+                {t("shamiti.protection.worksheet")}
                 <br />
                 SHA-256: {data.sourceSha256}
               </p>
               <p className="mt-2 flex items-center gap-1.5 text-[#75849b] dark:text-[#9eabc0]">
                 <ShieldCheck aria-hidden="true" className="size-3.5 text-emerald-600 dark:text-emerald-300" />
-                Changes are stored on this device and never written to the source file.
+                {t("shamiti.protection.sourceWriteProtection")}
               </p>
             </details>
           </footer>
@@ -1782,7 +2118,11 @@ export default function ShamitiWorkspace({
           draft={draft}
           members={data.records}
           busy={busy}
-          error={saveError}
+          error={
+            saveError
+              ? translateShamitiError(saveError, t, "shamiti.errors.entryFailed")
+              : null
+          }
           onDraftChange={(nextDraft) => {
             setSaveError(null)
             setDraft(nextDraft)
@@ -1790,6 +2130,74 @@ export default function ShamitiWorkspace({
           onSubmit={submitEntry}
           onCancel={closeEntry}
         />
+      ) : null}
+      {pendingRestore ? (
+        <div className="fixed inset-0 z-[70] flex items-end justify-center bg-[#07101f]/60 p-0 backdrop-blur-[2px] sm:items-center sm:p-5">
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="shamiti-restore-title"
+            aria-describedby="shamiti-restore-description"
+            className="w-full max-w-md rounded-t-[26px] border border-[#dce4ef] bg-white p-5 shadow-2xl dark:border-[#33425b] dark:bg-[#141f32] sm:rounded-[26px]"
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-200">
+                <ShieldCheck aria-hidden="true" className="size-5" />
+              </div>
+              <div className="min-w-0">
+                <h2
+                  id="shamiti-restore-title"
+                  className="text-base font-bold text-[#1b2a40] dark:text-white"
+                >
+                  {t("shamiti.restore.confirmTitle")}
+                </h2>
+                <p
+                  id="shamiti-restore-description"
+                  className="mt-1 break-all text-xs leading-5 text-[#718098] dark:text-[#a7b3c8]"
+                >
+                  {t("shamiti.restore.confirmDescription", {
+                    fileName: pendingRestore.fileName,
+                  })}
+                </p>
+              </div>
+            </div>
+            {transferError ? (
+              <p
+                role="alert"
+                className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-200"
+              >
+                {translateShamitiError(transferError, t, "shamiti.errors.backupRestoreFailed")}
+              </p>
+            ) : null}
+            <div className="mt-5 grid grid-cols-2 gap-2.5">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={transferBusy}
+                autoFocus
+                onClick={() => {
+                  setPendingRestore(null)
+                  setTransferError(null)
+                }}
+                className="h-12 rounded-xl text-sm font-bold"
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button
+                type="button"
+                disabled={transferBusy}
+                onClick={confirmRestore}
+                className="h-12 rounded-xl bg-rose-700 text-sm font-bold text-white hover:bg-rose-800"
+              >
+                {transferBusy ? (
+                  <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+                ) : (
+                  t("shamiti.restore.confirm")
+                )}
+              </Button>
+            </div>
+          </section>
+        </div>
       ) : null}
     </div>
   )

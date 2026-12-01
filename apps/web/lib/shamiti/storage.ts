@@ -205,6 +205,13 @@ function isValidData(value: unknown, source: ShamitiData): value is ShamitiData 
   )
 }
 
+export function isValidShamitiData(
+  value: unknown,
+  source: ShamitiData,
+): value is ShamitiData {
+  return isValidData(value, source)
+}
+
 export function cloneShamitiData(data: ShamitiData): ShamitiData {
   return {
     ...data,

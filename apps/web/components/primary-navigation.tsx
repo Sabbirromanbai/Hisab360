@@ -1,3 +1,5 @@
+"use client"
+
 import Link from "next/link"
 import {
   BookOpenText,
@@ -7,28 +9,32 @@ import {
   UsersRound,
   type LucideIcon,
 } from "lucide-react"
+import { useLanguage } from "@/components/language-provider"
+import type { TranslationKey } from "@/lib/i18n/messages"
 
 const navigationItems: {
-  label: string
+  label: TranslationKey
   icon: LucideIcon
   href: string | null
 }[] = [
-  { label: "Home", icon: House, href: "/" },
-  { label: "Shamiti", icon: UsersRound, href: "/shamiti" },
-  { label: "Trading", icon: ChartNoAxesCombined, href: null },
-  { label: "Ledger", icon: BookOpenText, href: null },
-  { label: "Settings", icon: Settings2, href: null },
+  { label: "navigation.home", icon: House, href: "/" },
+  { label: "navigation.shamiti", icon: UsersRound, href: "/shamiti" },
+  { label: "navigation.trading", icon: ChartNoAxesCombined, href: "/trading" },
+  { label: "navigation.ledger", icon: BookOpenText, href: "/ledger" },
+  { label: "navigation.settings", icon: Settings2, href: "/settings" },
 ]
 
 export default function PrimaryNavigation({
   active,
   mobile = false,
 }: {
-  active: "Home" | "Shamiti"
+  active: "Home" | "Shamiti" | "Trading" | "Ledger" | "Settings"
   mobile?: boolean
 }) {
+  const { t } = useLanguage()
+
   return (
-    <nav aria-label="Primary navigation">
+    <nav aria-label={t("navigation.primary")}>
       <ul
         className={
           mobile
@@ -37,7 +43,12 @@ export default function PrimaryNavigation({
         }
       >
         {navigationItems.map(({ label, icon: Icon, href }) => {
-          const isActive = label === active
+          const isActive =
+            (label === "navigation.home" && active === "Home") ||
+            (label === "navigation.shamiti" && active === "Shamiti") ||
+            (label === "navigation.trading" && active === "Trading") ||
+            (label === "navigation.ledger" && active === "Ledger") ||
+            (label === "navigation.settings" && active === "Settings")
           const className = mobile
             ? `flex min-h-16 w-full flex-col items-center justify-center gap-1 rounded-2xl text-[10px] font-semibold transition-colors ${
                 isActive
@@ -63,7 +74,7 @@ export default function PrimaryNavigation({
                     className="size-5"
                     strokeWidth={1.8}
                   />
-                  <span>{label}</span>
+                  <span>{t(label)}</span>
                 </Link>
               ) : (
                 <button type="button" className={className}>
@@ -72,7 +83,7 @@ export default function PrimaryNavigation({
                     className="size-5"
                     strokeWidth={1.8}
                   />
-                  <span>{label}</span>
+                  <span>{t(label)}</span>
                 </button>
               )}
             </li>

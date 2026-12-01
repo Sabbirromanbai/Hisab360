@@ -1,6 +1,8 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { useLanguage } from "@/components/language-provider"
+import type { TranslationKey } from "@/lib/i18n/messages"
 
 type GreetingPeriod = "morning" | "afternoon" | "evening"
 
@@ -9,6 +11,12 @@ const bangladeshTime = new Intl.DateTimeFormat("en", {
   hourCycle: "h23",
   timeZone: "Asia/Dhaka",
 })
+
+const greetingKeys: Record<GreetingPeriod, TranslationKey> = {
+  morning: "greeting.morning",
+  afternoon: "greeting.afternoon",
+  evening: "greeting.evening",
+}
 
 function getGreetingPeriod(date: Date): GreetingPeriod {
   const hour = Number(
@@ -28,13 +36,8 @@ function getGreetingPeriod(date: Date): GreetingPeriod {
   return "evening"
 }
 
-const greetingLabels: Record<GreetingPeriod, string> = {
-  morning: "Good morning",
-  afternoon: "Good afternoon",
-  evening: "Good evening",
-}
-
 export default function DashboardGreeting() {
+  const { t } = useLanguage()
   const [period, setPeriod] = useState<GreetingPeriod>("morning")
 
   useEffect(() => {
@@ -61,7 +64,7 @@ export default function DashboardGreeting() {
 
   return (
     <>
-      {greetingLabels[period]}, Rana Bai
+      {t(greetingKeys[period])}, Rana Bai
     </>
   )
 }

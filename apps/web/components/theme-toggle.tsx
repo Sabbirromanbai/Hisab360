@@ -3,9 +3,11 @@
 import { useEffect, useState } from "react"
 import { Moon, Sun } from "lucide-react"
 import { useTheme } from "next-themes"
+import { useLanguage } from "@/components/language-provider"
 
 export default function ThemeToggle() {
   const { resolvedTheme, setTheme } = useTheme()
+  const { t } = useLanguage()
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
@@ -17,11 +19,7 @@ export default function ThemeToggle() {
   return (
     <button
       type="button"
-      aria-label={
-        mounted
-          ? `Switch to ${isDark ? "light" : "dark"} theme`
-          : "Toggle color theme"
-      }
+      aria-label={mounted ? t(isDark ? "theme.switchToLight" : "theme.switchToDark") : t("theme.toggleColor")}
       onClick={() => setTheme(isDark ? "light" : "dark")}
       className="flex size-10 items-center justify-center rounded-full border border-[#e8ede9] bg-white text-[#617168] transition-colors hover:bg-[#f4f7f4] dark:border-white/10 dark:bg-white/[0.05] dark:text-[#c2cdc5] dark:hover:bg-white/10"
     >
