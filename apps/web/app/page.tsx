@@ -1,90 +1,72 @@
+"use client"
+
+import { useEffect, useMemo, useState } from "react"
+import Link from "next/link"
 import {
   ArrowDownLeft,
   ArrowUpRight,
-  BookOpenText,
   CalendarDays,
-  CreditCard,
-  Plus,
-  Settings2,
-  ShoppingBag,
+  Cpu,
+  Landmark,
+  Package,
+  ReceiptText,
+  UsersRound,
   Wallet,
+  Wifi,
   type LucideIcon,
 } from "lucide-react"
-
-import { Button } from "@workspace/ui/components/button"
 import CurrentDate from "@/components/current-date"
 import DashboardGreeting from "@/components/dashboard-greeting"
 import LanguageSwitcher from "@/components/language-switcher"
-import LocalizedText from "@/components/localized-text"
 import PrimaryNavigation from "@/components/primary-navigation"
 import ProfileIconButton from "@/components/profile-icon-button"
 import ThemeToggle from "@/components/theme-toggle"
-import type { TranslationKey } from "@/lib/i18n/messages"
+import { useLanguage } from "@/components/language-provider"
+import {
+  formatOverviewMoney,
+  loadOverviewData,
+  OVERVIEW_STORAGE_KEYS,
+  type OverviewActivity,
+  type OverviewData,
+} from "@/lib/dashboard/overview"
+import { initialShamitiData } from "@/lib/shamiti/source-2026"
+import { monthMessageKeys, type TranslationKey } from "@/lib/i18n/messages"
 
-const transactions: {
-  name: string
-  nameKey?: TranslationKey
-  detailKey: TranslationKey
-  amount: string
-  kind: "received" | "payment"
-  icon: LucideIcon
-  initials: string
-}[] = [
-  {
-    name: "Rafiq Hasan",
-    detailKey: "dashboard.transaction.receivedToday",
-    amount: "+৳ 18,000",
-    kind: "received",
-    icon: ArrowDownLeft,
-    initials: "RH",
-  },
-  {
-    name: "Maya Boutique",
-    detailKey: "dashboard.transaction.shoppingToday",
-    amount: "−৳ 2,450",
-    kind: "payment",
-    icon: ShoppingBag,
-    initials: "MB",
-  },
-  {
-    nameKey: "dashboard.transaction.officeRent",
-    detailKey: "dashboard.transaction.housingNov30",
-    name: "Office rent",
-    amount: "−৳ 12,000",
-    kind: "payment",
-    icon: CreditCard,
-    initials: "OR",
-  },
-  {
-    name: "Nusrat Jahan",
-    detailKey: "dashboard.transaction.receivedNov29",
-    amount: "+৳ 5,500",
-    kind: "received",
-    icon: ArrowDownLeft,
-    initials: "NJ",
-  },
-  {
-    name: "Corner Grocers",
-    detailKey: "dashboard.transaction.groceriesNov28",
-    amount: "−৳ 1,280",
-    kind: "payment",
-    icon: ShoppingBag,
-    initials: "CG",
-  },
-]
+const emptyOverview: OverviewData = {
+  ledgerBalance: 0,
+  ledgerMoneyIn: 0,
+  ledgerMoneyOut: 0,
+  ledgerCount: 0,
+  shamitiCollection: 0,
+  shamitiFine: 0,
+  shamitiAcc: 0,
+  shamitiRecords: 0,
+  shamitiMonthly: Array(12).fill(0),
+  tradingSales: 0,
+  tradingPurchases: 0,
+  tradingExpenses: 0,
+  tradingPaymentsIn: 0,
+  tradingPaymentsOut: 0,
+  tradingActiveProducts: 0,
+  tradingCount: 0,
+  activities: [],
+  statuses: { shamiti: "loaded", trading: "empty", ledger: "empty" },
+  errors: {},
+}
 
 function Brand() {
+  const { t } = useLanguage()
   return (
     <div className="flex items-center gap-3">
       <div className="flex size-10 items-center justify-center rounded-[15px] bg-emerald-600 text-white shadow-sm shadow-emerald-900/15">
-        <Wallet aria-hidden="true" className="size-5" strokeWidth={2.2} />
+        <Wallet aria-hidden="true" className="size-5" />
       </div>
       <div>
-        <p className="text-[17px] leading-5 font-bold tracking-[-0.04em] text-[#15251c] dark:text-white">
-          HISAB<span className="text-[#20865d]">360</span>
+        <p className="text-[16px] leading-5 font-bold tracking-[-0.04em] text-[#172338] dark:text-white">
+          HISAB<span className="text-emerald-600 dark:text-emerald-300">360</span>
         </p>
-        <p className="mt-0.5 text-[10px] font-semibold tracking-[0.15em] text-[#8290a4] uppercase dark:text-[#92a0b6]">
-          <LocalizedText id="dashboard.brand.tagline" />
+        <p className="mt-0.5 text-[9px] font-semibold tracking-[0.15em] text-[#8290a4] uppercase dark:text-[#92a0b6]">
+          {t("dashboard.brand.tagline")}
         </p>
       </div>
     </div>
@@ -92,85 +74,73 @@ function Brand() {
 }
 
 function Sidebar() {
+  const { t } = useLanguage()
   return (
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[#e0e7f1] bg-[#f7f9fd] px-5 py-7 dark:border-[#28364d] dark:bg-[#101a2b] lg:flex">
       <Brand />
       <p className="mb-3 mt-10 px-3 text-[10px] font-semibold tracking-[0.14em] text-[#8b98ac] uppercase dark:text-[#8593aa]">
-        <LocalizedText id="common.workspace" />
+        {t("common.workspace")}
       </p>
       <PrimaryNavigation active="Home" />
       <div className="mt-auto rounded-2xl border border-emerald-200/70 bg-emerald-50/70 p-4 dark:border-emerald-400/15 dark:bg-emerald-400/[0.06]">
-        <div className="flex items-center gap-2 text-[#176442] dark:text-[#8de0b0]">
-          <span className="size-2 rounded-full bg-[#39a56f]" />
-          <span className="text-xs font-semibold">
-            <LocalizedText id="common.demoWorkspace" />
-          </span>
+        <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-200">
+          <span className="size-2 rounded-full bg-emerald-500" />
+          <span className="text-xs font-semibold">{t("dashboard.liveWorkspace")}</span>
         </div>
-        <p className="mt-2 text-xs leading-5 text-[#7c8b81] dark:text-[#a0aca4]">
-          <LocalizedText id="common.sampleFigures" />
+        <p className="mt-2 text-xs leading-5 text-[#718098] dark:text-[#a7b3c8]">
+          {t("dashboard.liveWorkspaceDescription")}
         </p>
       </div>
     </aside>
   )
 }
 
-function BalanceCard() {
+function BalanceCard({ balance, locale }: { balance: number; locale: "en" | "bn" }) {
+  const { t } = useLanguage()
+  const negative = balance < 0
+  const display = `${negative ? "−" : ""}${formatOverviewMoney(Math.abs(balance), locale)}`
+
   return (
     <section
       aria-labelledby="balance-heading"
-      className="relative min-h-[250px] overflow-hidden rounded-[27px] border border-[#263c5a] bg-[#14253f] p-6 text-white shadow-[0_18px_42px_-28px_rgba(15,35,67,0.75)] sm:p-8 lg:col-span-7"
+      className="relative min-h-[250px] overflow-hidden rounded-[27px] border border-[#2f496e] bg-[linear-gradient(135deg,#172e55_0%,#1d3f70_48%,#5540a3_100%)] p-5 text-white shadow-[0_22px_48px_-30px_rgba(20,52,104,0.95)] sm:p-7 lg:col-span-7"
     >
-      <div
-        aria-hidden="true"
-        className="absolute -right-16 -top-32 size-80 rounded-full border border-white/[0.08]"
-      />
-      <div
-        aria-hidden="true"
-        className="absolute -right-4 -top-20 size-56 rounded-full border border-white/[0.08]"
-      />
-      <div className="relative z-10 flex h-full flex-col justify-between gap-10">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-sm text-white/75">
-            <Wallet aria-hidden="true" className="size-4" />
-            <h2 id="balance-heading" className="font-medium">
-              <LocalizedText id="dashboard.totalBalance" />
+      <div aria-hidden="true" className="absolute -right-20 -top-24 size-72 rounded-full bg-violet-300/10 blur-2xl" />
+      <div aria-hidden="true" className="absolute bottom-[-90px] left-[35%] size-64 rounded-full bg-sky-300/10 blur-2xl" />
+      <div className="relative z-10 flex h-full flex-col justify-between gap-8">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[10px] font-bold tracking-[0.16em] text-sky-100/70 uppercase">
+              HISAB360
+            </p>
+            <h2 id="balance-heading" className="mt-2 text-sm font-semibold text-white">
+              {t("dashboard.totalBalance")}
             </h2>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.08] px-2.5 py-1 text-[10px] font-semibold tracking-[0.08em] text-[#b8f0cd] uppercase">
-            <span className="size-1.5 rounded-full bg-[#7fe0a8]" />
-            <LocalizedText id="dashboard.demoData" />
-          </span>
+          <Wifi aria-hidden="true" className="size-6 rotate-90 text-white/65" strokeWidth={1.5} />
         </div>
 
-        <div className="flex items-end justify-between gap-4">
-          <div>
-            <p className="whitespace-nowrap text-[32px] leading-none font-semibold tracking-[-0.055em] sm:text-[38px] xl:text-[42px]">
-              ৳ 248,500
-            </p>
-            <p className="mt-3 text-xs text-white/60">
-              <LocalizedText id="dashboard.illustrativeBalance" />
-            </p>
+        <div>
+          <div className="mb-5 flex items-center gap-3">
+            <span className="grid size-10 grid-cols-2 gap-[2px] rounded-[9px] border border-amber-200/60 bg-[linear-gradient(135deg,#f8d79a,#b9873d)] p-1.5 shadow-inner">
+              <span className="rounded-sm border border-amber-900/20 bg-amber-100/50" />
+              <span className="rounded-sm border border-amber-900/20 bg-amber-100/50" />
+              <span className="rounded-sm border border-amber-900/20 bg-amber-100/50" />
+              <span className="rounded-sm border border-amber-900/20 bg-amber-100/50" />
+            </span>
+            <Cpu aria-hidden="true" className="size-5 text-white/45" />
           </div>
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 160 60"
-            className="hidden h-16 w-36 shrink-0 text-[#9be6b7] xl:block"
-            fill="none"
-          >
-            <path
-              d="M2 45.5C13 42 17 26 28 29s12 16 24 11 15-23 27-19 13 14 25 8 16-17 26-11 13 11 28 1"
-              stroke="currentColor"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth="2.5"
-            />
-            <path
-              d="M2 58h156"
-              stroke="currentColor"
-              strokeDasharray="3 5"
-              strokeOpacity=".25"
-            />
-          </svg>
+          <p className="text-[32px] leading-none font-bold tracking-[-0.05em] tabular-nums sm:text-[38px] xl:text-[42px]">
+            {display}
+          </p>
+          <p className="mt-3 text-[11px] font-medium text-sky-100/70">
+            {t("dashboard.ledgerBalanceLabel")}
+          </p>
+        </div>
+
+        <div className="flex items-end justify-between gap-3 border-t border-white/10 pt-4">
+          <span className="text-[10px] font-bold tracking-[0.12em] text-white/65">BL LEDGER</span>
+          <span className="text-[11px] font-semibold text-white/80">{t("dashboard.applicationBalance")}</span>
         </div>
       </div>
     </section>
@@ -180,257 +150,303 @@ function BalanceCard() {
 function MetricCard({
   icon: Icon,
   label,
-  amount,
+  value,
   caption,
   tone,
 }: {
   icon: LucideIcon
-  label: TranslationKey
-  amount: string
-  caption: TranslationKey
-  tone: "green" | "amber"
+  label: string
+  value: string
+  caption: string
+  tone: "emerald" | "violet" | "amber" | "sky"
 }) {
-  const toneClasses =
-    tone === "green"
-      ? "bg-[#eaf5ee] text-[#21794f] dark:bg-[#20392b] dark:text-[#8de0b0]"
-      : "bg-[#fff4e5] text-[#b87920] dark:bg-[#3b3020] dark:text-[#f2c77f]"
+  const styles = {
+    emerald: "border-emerald-200/80 bg-emerald-50/80 dark:border-emerald-400/20 dark:bg-[#112a2c]",
+    violet: "border-violet-200/80 bg-violet-50/80 dark:border-violet-400/20 dark:bg-[#211d36]",
+    amber: "border-amber-200/80 bg-amber-50/80 dark:border-amber-400/20 dark:bg-[#2b241a]",
+    sky: "border-sky-200/80 bg-sky-50/80 dark:border-sky-400/20 dark:bg-[#172942]",
+  }[tone]
+  const iconStyles = {
+    emerald: "bg-emerald-100 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300",
+    violet: "bg-violet-100 text-violet-700 dark:bg-violet-400/15 dark:text-violet-300",
+    amber: "bg-amber-100 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300",
+    sky: "bg-sky-100 text-sky-700 dark:bg-sky-400/15 dark:text-sky-300",
+  }[tone]
 
   return (
-    <article className="rounded-[24px] border border-[#e1e8f2] bg-white p-5 shadow-[0_12px_30px_-24px_rgba(27,45,75,0.5)] dark:border-[#28364d] dark:bg-[#141f32] sm:p-6">
+    <article className={`min-w-0 rounded-[24px] border p-5 shadow-[0_12px_30px_-24px_rgba(27,45,75,0.5)] ${styles}`}>
       <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-xs font-medium text-[#75837a] dark:text-[#a0aca4]">
-            <LocalizedText id={label} />
-          </p>
-          <p className="mt-3 text-[23px] leading-none font-semibold tracking-[-0.04em] text-[#1a2a20] dark:text-white sm:text-[26px]">
-            {amount}
+        <div className="min-w-0">
+          <p className="text-xs font-medium text-[#718098] dark:text-[#afbdd1]">{label}</p>
+          <p className="mt-3 break-words text-[22px] leading-none font-bold tracking-[-0.04em] text-[#172338] dark:text-white sm:text-[26px]">
+            {value}
           </p>
         </div>
-        <div
-          className={`flex size-10 shrink-0 items-center justify-center rounded-[14px] ${toneClasses}`}
-        >
-          <Icon aria-hidden="true" className="size-[18px]" strokeWidth={1.9} />
+        <div className={`flex size-10 shrink-0 items-center justify-center rounded-[14px] ${iconStyles}`}>
+          <Icon aria-hidden="true" className="size-[18px]" />
         </div>
       </div>
-      <p className="mt-3 text-[11px] text-[#96a199] dark:text-[#8f9c93]">
-        <LocalizedText id={caption} />
-      </p>
+      <p className="mt-3 text-[11px] leading-4 text-[#718098] dark:text-[#a7b3c8]">{caption}</p>
     </article>
   )
 }
 
-function QuickActions() {
-  const actions: {
-    label: TranslationKey
-    detail: TranslationKey
-    icon: LucideIcon
-  }[] = [
-    { label: "dashboard.receive", detail: "dashboard.recordMoneyIn", icon: ArrowDownLeft },
-    { label: "dashboard.payment", detail: "dashboard.recordMoneyOut", icon: ArrowUpRight },
-    { label: "dashboard.addTransaction", detail: "dashboard.addNewEntry", icon: Plus },
-  ]
+function MonthlyShamitiChart({ values }: { values: number[] }) {
+  const { t, locale } = useLanguage()
+  const max = Math.max(1, ...values)
+  const hasData = values.some((value) => value > 0)
 
   return (
-    <section
-      aria-labelledby="quick-actions-heading"
-      className="rounded-[24px] border border-[#e1e8f2] bg-white p-5 shadow-[0_12px_30px_-24px_rgba(27,45,75,0.5)] dark:border-[#28364d] dark:bg-[#141f32] sm:p-6 lg:col-span-5"
-    >
-      <div className="mb-4">
-        <h2
-          id="quick-actions-heading"
-          className="text-[15px] font-semibold tracking-[-0.02em]"
-        >
-          <LocalizedText id="dashboard.quickActions" />
-        </h2>
-        <p className="mt-1 text-xs text-[#87938b] dark:text-[#9aa89f]">
-          <LocalizedText id="dashboard.keepRecordsUpdated" />
+    <section className="overflow-hidden rounded-[24px] border border-[#e1e8f2] bg-white shadow-[0_12px_30px_-24px_rgba(27,45,75,0.5)] dark:border-[#28364d] dark:bg-[#141f32] lg:col-span-12">
+      <div className="flex items-end justify-between gap-3 px-5 py-5 sm:px-6">
+        <div>
+          <h2 className="text-[15px] font-semibold text-[#1b2a40] dark:text-[#f1f5ff]">
+            {t("dashboard.monthlyShamiti")}
+          </h2>
+          <p className="mt-1 text-xs text-[#718098] dark:text-[#a7b3c8]">
+            {t("dashboard.monthlyShamitiDescription")}
+          </p>
+        </div>
+        <p className="hidden text-xs font-semibold text-emerald-700 dark:text-emerald-300 sm:block">
+          Jan–Dec
         </p>
       </div>
-      <div className="grid gap-2.5 sm:grid-cols-3 lg:grid-cols-1">
-        {actions.map(({ label, detail, icon: Icon }, index) => (
-          <Button
-            key={label}
-            type="button"
-            variant="outline"
-            className={`h-auto min-h-[58px] justify-start gap-3 rounded-xl border-[#dce4ef] bg-white px-3 text-left shadow-none transition-colors hover:border-emerald-300 hover:bg-emerald-50/50 dark:border-[#33425b] dark:bg-[#101a2b] dark:hover:border-emerald-400/30 dark:hover:bg-emerald-400/[0.06] sm:flex-col sm:items-start sm:justify-center sm:gap-2 sm:py-3 lg:min-h-[56px] lg:flex-row lg:items-center lg:gap-3 lg:py-2 ${
-              index === 2 ? "sm:col-span-3 lg:col-span-1" : ""
-            }`}
-          >
-            <span
-              className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${
-                index === 0
-                  ? "bg-[#eaf5ee] text-[#21794f] dark:bg-[#20392b] dark:text-[#8de0b0]"
-                  : index === 1
-                    ? "bg-[#fff4e5] text-[#b87920] dark:bg-[#3b3020] dark:text-[#f2c77f]"
-                    : "bg-[#eef0ff] text-[#6267b1] dark:bg-[#292b43] dark:text-[#b6b9ff]"
-              }`}
-            >
-              <Icon aria-hidden="true" className="size-[18px]" strokeWidth={2} />
-            </span>
-            <span className="min-w-0">
-              <span className="block text-xs font-semibold text-[#24352a] dark:text-[#edf4ef]">
-                <LocalizedText id={label} />
+
+      {hasData ? (
+        <div className="grid grid-cols-12 items-end gap-1 px-3 pb-5 sm:gap-2 sm:px-6">
+          {values.map((value, index) => (
+            <div key={monthMessageKeys[index]} className="flex min-w-0 flex-col items-center gap-2">
+              <div className="flex h-32 w-full items-end justify-center rounded-t-lg bg-slate-50 dark:bg-white/[0.025]">
+                <div
+                  className="w-full max-w-7 rounded-t-md bg-[linear-gradient(180deg,#34d399,#15836a)] transition-[height]"
+                  style={{ height: `${Math.max(value > 0 ? 8 : 2, Math.round((value / max) * 100))}%` }}
+                  title={`${t(monthMessageKeys[index] ?? "common.month.january")}: ${formatOverviewMoney(value, locale)}`}
+                />
+              </div>
+              <span className="truncate text-[8px] font-semibold text-[#718098] sm:text-[9px] dark:text-[#a7b3c8]">
+                {t(monthMessageKeys[index] ?? "common.month.january").slice(0, 3)}
               </span>
-              <span className="mt-0.5 block text-[10px] font-normal text-[#8b978f] dark:text-[#9aa89f]">
-                <LocalizedText id={detail} />
-              </span>
-            </span>
-          </Button>
-        ))}
-      </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="mx-5 mb-5 flex min-h-36 flex-col items-center justify-center rounded-2xl border border-dashed border-[#dfe6f0] text-center dark:border-[#293850]">
+          <CalendarDays aria-hidden="true" className="size-6 text-[#94a3b8]" />
+          <p className="mt-2 text-xs font-semibold text-[#718098] dark:text-[#a7b3c8]">
+            {t("dashboard.noMonthlyData")}
+          </p>
+        </div>
+      )}
     </section>
   )
 }
 
-function RecentTransactions() {
+function activityLabel(activity: OverviewActivity, t: (key: TranslationKey) => string) {
+  const modules: Record<OverviewActivity["module"], TranslationKey> = {
+    shamiti: "navigation.shamiti",
+    trading: "navigation.trading",
+    ledger: "navigation.ledger",
+  }
+  return t(modules[activity.module])
+}
+
+function activityKindLabel(activity: OverviewActivity, t: (key: TranslationKey) => string) {
+  if (activity.module === "shamiti") {
+    const keys: Record<string, TranslationKey> = {
+      installment: "shamiti.kind.installment",
+      acc: "shamiti.kind.acc",
+      fine: "shamiti.kind.fine",
+      "bank-deposit": "shamiti.kind.bankDeposit",
+      "cash-deposit": "shamiti.kind.cashDeposit",
+      "cheque-withdrawal": "shamiti.kind.chequeWithdrawal",
+    }
+    return t(keys[activity.detail] ?? "shamiti.kind.installment")
+  }
+  return activity.detail || t("dashboard.savedActivity")
+}
+
+function RecentActivities({ activities }: { activities: OverviewActivity[] }) {
+  const { t, locale } = useLanguage()
   return (
-    <section
-      aria-labelledby="transactions-heading"
-      className="overflow-hidden rounded-[24px] border border-[#e1e8f2] bg-white shadow-[0_12px_30px_-24px_rgba(27,45,75,0.5)] dark:border-[#28364d] dark:bg-[#141f32] lg:col-span-12"
-    >
+    <section className="overflow-hidden rounded-[24px] border border-[#e1e8f2] bg-white shadow-[0_12px_30px_-24px_rgba(27,45,75,0.5)] dark:border-[#28364d] dark:bg-[#141f32] lg:col-span-12">
       <div className="flex items-center justify-between gap-4 px-5 py-5 sm:px-6">
         <div>
-          <h2
-            id="transactions-heading"
-            className="text-[15px] font-semibold tracking-[-0.02em]"
-          >
-            <LocalizedText id="dashboard.recentTransactions" />
+          <h2 className="text-[15px] font-semibold text-[#1b2a40] dark:text-[#f1f5ff]">
+            {t("dashboard.recentTransactions")}
           </h2>
-          <p className="mt-1 text-xs text-[#87938b] dark:text-[#9aa89f]">
-            <LocalizedText id="dashboard.recentDemoEntries" />
+          <p className="mt-1 text-xs text-[#718098] dark:text-[#a7b3c8]">
+            {t("dashboard.recentSavedEntries")}
           </p>
-        </div>
-        <div className="hidden items-center gap-1.5 text-xs font-medium text-[#7a887f] sm:flex dark:text-[#9aa89f]">
-          <CalendarDays aria-hidden="true" className="size-4" />
-          <LocalizedText id="dashboard.latest" />
         </div>
       </div>
 
-      <ul className="divide-y divide-[#eff2ef] dark:divide-white/[0.07]">
-        {transactions.map(
-          ({ name, nameKey, detailKey, amount, kind, icon: Icon, initials }) => {
-            const isReceived = kind === "received"
-
+      {activities.length === 0 ? (
+        <div className="mx-5 mb-5 flex min-h-44 flex-col items-center justify-center rounded-2xl border border-dashed border-[#dfe6f0] text-center dark:border-[#293850]">
+          <ReceiptText aria-hidden="true" className="size-7 text-[#94a3b8]" />
+          <p className="mt-3 text-sm font-semibold text-[#51627a] dark:text-[#bdc8d8]">
+            {t("dashboard.noActivities")}
+          </p>
+          <p className="mt-1 max-w-sm text-xs leading-5 text-[#8492a7] dark:text-[#92a0b6]">
+            {t("dashboard.noActivitiesDescription")}
+          </p>
+        </div>
+      ) : (
+        <ul className="divide-y divide-[#edf1f6] dark:divide-[#293850]/70">
+          {activities.map((activity) => {
+            const isIn = activity.direction === "in"
             return (
-              <li
-                key={`${name}-${detailKey}`}
-                className="flex items-center gap-3 px-5 py-4 sm:gap-4 sm:px-6"
-              >
-                <div
-                  aria-hidden="true"
-                  className={`flex size-10 shrink-0 items-center justify-center rounded-[14px] text-[11px] font-semibold ${
-                    isReceived
-                      ? "bg-[#eaf5ee] text-[#21794f] dark:bg-[#20392b] dark:text-[#8de0b0]"
-                      : "bg-[#f2f4f2] text-[#68776d] dark:bg-white/[0.07] dark:text-[#b0bbb3]"
-                  }`}
-                >
-                  {initials}
+              <li key={activity.id} className="flex items-center gap-3 px-5 py-4 sm:px-6">
+                <div className={`flex size-10 shrink-0 items-center justify-center rounded-[14px] ${isIn ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300" : activity.direction === "out" ? "bg-rose-100 text-rose-700 dark:bg-rose-400/15 dark:text-rose-300" : "bg-violet-100 text-violet-700 dark:bg-violet-400/15 dark:text-violet-300"}`}>
+                  {activity.module === "shamiti" ? <UsersRound className="size-[18px]" /> : activity.module === "trading" ? <Package className="size-[18px]" /> : <Landmark className="size-[18px]" />}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-[13px] font-semibold text-[#25352b] dark:text-[#edf4ef]">
-                    {nameKey ? <LocalizedText id={nameKey} /> : name}
+                  <p className="truncate text-[13px] font-semibold text-[#203049] dark:text-[#edf3ff]">
+                    {activity.title}
                   </p>
-                  <p className="mt-1 flex items-center gap-1.5 text-[11px] text-[#8b978f] dark:text-[#9aa89f]">
-                    <Icon aria-hidden="true" className="size-3.5" />
-                    <LocalizedText id={detailKey} />
+                  <p className="mt-1 truncate text-[11px] text-[#718098] dark:text-[#a7b3c8]">
+                    {activityLabel(activity, t)} · {activityKindLabel(activity, t)}
                   </p>
                 </div>
-                <p
-                  className={`shrink-0 text-right text-[13px] font-semibold tabular-nums ${
-                    isReceived
-                      ? "text-[#21794f] dark:text-[#8de0b0]"
-                      : "text-[#2b382f] dark:text-[#e5ece7]"
-                  }`}
-                >
-                  {amount}
+                <p className={`shrink-0 text-right text-[13px] font-bold tabular-nums ${isIn ? "text-emerald-700 dark:text-emerald-300" : activity.direction === "out" ? "text-rose-700 dark:text-rose-300" : "text-[#203049] dark:text-[#edf3ff]"}`}>
+                  {activity.direction === "in" ? "+" : activity.direction === "out" ? "−" : ""}{formatOverviewMoney(activity.amount, locale)}
                 </p>
               </li>
             )
-          },
-        )}
-      </ul>
-      <div className="border-t border-[#eff2ef] px-5 py-3.5 dark:border-white/[0.07] sm:px-6">
-        <p className="text-[10px] text-[#97a29a] dark:text-[#89968d]">
-          <LocalizedText id="dashboard.demoFooter" />
-        </p>
-      </div>
+          })}
+        </ul>
+      )}
     </section>
   )
 }
 
 export default function Page() {
+  const { t, locale } = useLanguage()
+  const [data, setData] = useState<OverviewData>(emptyOverview)
+  const [loaded, setLoaded] = useState(false)
+
+  useEffect(() => {
+    function refresh() {
+      setData(loadOverviewData(window.localStorage, initialShamitiData))
+      setLoaded(true)
+    }
+    refresh()
+
+    function handleStorage(event: StorageEvent) {
+      if (event.key === null || OVERVIEW_STORAGE_KEYS.includes(event.key as (typeof OVERVIEW_STORAGE_KEYS)[number])) {
+        refresh()
+      }
+    }
+    window.addEventListener("storage", handleStorage)
+    return () => window.removeEventListener("storage", handleStorage)
+  }, [])
+
+  const errors = useMemo(
+    () => Object.entries(data.errors).filter(([, message]) => Boolean(message)),
+    [data.errors],
+  )
+
+  const actions: { href: string; label: string; detail: string; icon: LucideIcon; tone: string }[] = [
+    { href: "/shamiti", label: t("navigation.shamiti"), detail: t("dashboard.openShamiti"), icon: UsersRound, tone: "bg-emerald-100 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300" },
+    { href: "/trading", label: t("navigation.trading"), detail: t("dashboard.openTrading"), icon: Package, tone: "bg-violet-100 text-violet-700 dark:bg-violet-400/15 dark:text-violet-300" },
+    { href: "/ledger", label: t("navigation.ledger"), detail: t("dashboard.openLedger"), icon: Landmark, tone: "bg-amber-100 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300" },
+  ]
+
   return (
     <div className="min-h-svh bg-[#f1f5fb] text-[#172338] dark:bg-[#0b1321] dark:text-[#edf3ff] lg:pl-64">
       <Sidebar />
+      <main className="min-h-svh pb-32 lg:ml-0 lg:pb-12">
+        <div className="mx-auto w-full max-w-[1320px] px-4 pb-8 pt-4 sm:px-7 sm:pt-6 lg:px-10 lg:pt-8">
+          <header className="mb-6 flex items-center justify-between gap-3">
+            <div className="lg:hidden"><Brand /></div>
+            <div className="hidden lg:block">
+              <p className="text-[10px] font-bold tracking-[0.14em] text-[#8492a7] uppercase dark:text-[#8f9db3]">{t("dashboard.overview")}</p>
+              <h1 className="mt-1 text-xl font-bold tracking-[-0.035em] text-[#1b2a40] dark:text-white">HISAB360</h1>
+            </div>
+            <div className="ml-auto flex items-center gap-2">
+              <div className="hidden items-center gap-2 rounded-full border border-[#e0e7f1] bg-white/80 px-3 py-2 text-[11px] font-semibold text-[#5d6e87] dark:border-[#293850] dark:bg-[#141f32] dark:text-[#b5c1d4] sm:flex">
+                <CalendarDays aria-hidden="true" className="size-4" />
+                <CurrentDate />
+              </div>
+              <ThemeToggle />
+              <LanguageSwitcher />
+            </div>
+          </header>
 
-      <div className="min-w-0">
-        <header className="mx-auto flex min-h-[76px] max-w-[1320px] items-center justify-between gap-2 px-4 pt-4 sm:gap-4 sm:px-7 lg:px-10 lg:pt-8">
-          <div className="lg:hidden">
-            <Brand />
-          </div>
-          <div className="hidden items-center gap-2 text-xs font-medium text-[#7f8c83] lg:flex dark:text-[#a0aca4]">
-            <CalendarDays aria-hidden="true" className="size-4" />
-            <CurrentDate />
-          </div>
-          <div className="ml-auto flex items-center gap-1.5 sm:gap-2.5">
-            <div className="lg:hidden">
-              <CurrentDate compact />
-            </div>
-            <ThemeToggle />
-            <LanguageSwitcher />
-            <ProfileIconButton />
-          </div>
-        </header>
+          <section className="mb-5">
+            <p className="mb-1.5 text-xs font-medium text-[#718098] dark:text-[#a7b3c8]">{t("dashboard.overview")}</p>
+            <h1 className="text-[25px] leading-tight font-bold tracking-[-0.045em] text-[#1b2a40] dark:text-white sm:text-[30px]">
+              <DashboardGreeting />
+            </h1>
+            <p className="mt-2 text-[13px] text-[#718098] dark:text-[#a7b3c8]">{t("dashboard.summary")}</p>
+          </section>
 
-        <main
-          id="home"
-          className="mx-auto max-w-[1320px] px-4 pb-28 pt-6 sm:px-7 sm:pt-8 lg:px-10 lg:py-9"
-        >
-          <div className="mb-6 flex items-end justify-between gap-4 sm:mb-8">
-            <div>
-              <p className="mb-1.5 text-xs font-medium text-[#87938b] dark:text-[#9aa89f]">
-                <LocalizedText id="dashboard.overview" />
-              </p>
-              <h1 className="text-[25px] leading-tight font-semibold tracking-[-0.045em] text-[#1b2b21] dark:text-white sm:text-[30px]">
-                <DashboardGreeting />
-              </h1>
-              <p className="mt-2 text-[13px] text-[#7d8b81] dark:text-[#a0aca4]">
-                <LocalizedText id="dashboard.summary" />
-              </p>
+          {!loaded ? (
+            <div className="rounded-[24px] border border-[#e1e8f2] bg-white p-6 text-sm text-[#718098] dark:border-[#28364d] dark:bg-[#141f32] dark:text-[#a7b3c8]">
+              {t("dashboard.loading")}
             </div>
-            <div className="hidden items-center gap-1.5 rounded-full border border-[#e8ede9] bg-white px-3 py-2 text-[11px] font-medium text-[#718078] sm:flex dark:border-white/10 dark:bg-[#151d18] dark:text-[#a0aca4]">
-              <span className="size-1.5 rounded-full bg-[#42a977]" />
-              <LocalizedText id="common.demoWorkspace" />
+          ) : null}
+
+          {errors.length > 0 ? (
+            <div role="alert" className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-100">
+              {t("dashboard.storageWarning")}
             </div>
-          </div>
+          ) : null}
 
           <div className="grid gap-4 sm:gap-5 lg:grid-cols-12">
-            <BalanceCard />
-            <QuickActions />
-            <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 lg:col-span-12">
+            <BalanceCard balance={data.ledgerBalance} locale={locale} />
+
+            <section className="rounded-[24px] border border-[#e1e8f2] bg-white p-5 shadow-[0_12px_30px_-24px_rgba(27,45,75,0.5)] dark:border-[#28364d] dark:bg-[#141f32] sm:p-6 lg:col-span-5">
+              <h2 className="text-[15px] font-semibold text-[#1b2a40] dark:text-[#f1f5ff]">{t("dashboard.quickActions")}</h2>
+              <p className="mt-1 text-xs text-[#718098] dark:text-[#a7b3c8]">{t("dashboard.openModuleDescription")}</p>
+              <div className="mt-4 grid gap-2.5 sm:grid-cols-3 lg:grid-cols-1">
+                {actions.map(({ href, label, detail, icon: Icon, tone }) => (
+                  <Link key={href} href={href} className="flex min-h-[58px] items-center gap-3 rounded-xl border border-[#dce4ef] bg-white px-3 transition-colors hover:border-emerald-300 hover:bg-emerald-50/50 dark:border-[#33425b] dark:bg-[#101a2b] dark:hover:border-emerald-400/30">
+                    <span className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${tone}`}><Icon className="size-[18px]" /></span>
+                    <span className="min-w-0">
+                      <span className="block text-xs font-semibold text-[#203049] dark:text-[#edf3ff]">{label}</span>
+                      <span className="mt-0.5 block text-[10px] text-[#718098] dark:text-[#a7b3c8]">{detail}</span>
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </section>
+
+            <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 lg:col-span-12 xl:grid-cols-4">
+              <MetricCard
+                icon={UsersRound}
+                label={t("dashboard.shamitiCollection")}
+                value={formatOverviewMoney(data.shamitiCollection, locale)}
+                caption={`${data.shamitiRecords} ${t("dashboard.shareRecords")}`}
+                tone="emerald"
+              />
               <MetricCard
                 icon={ArrowDownLeft}
-                label="dashboard.totalReceived"
-                amount="৳ 82,450"
-                caption="dashboard.sampleInflows"
-                tone="green"
+                label={t("dashboard.tradingSales")}
+                value={formatOverviewMoney(data.tradingSales, locale)}
+                caption={t("dashboard.recordedTradingSales")}
+                tone="violet"
               />
               <MetricCard
                 icon={ArrowUpRight}
-                label="dashboard.totalExpense"
-                amount="৳ 31,280"
-                caption="dashboard.sampleOutflows"
+                label={t("dashboard.tradingPurchases")}
+                value={formatOverviewMoney(data.tradingPurchases, locale)}
+                caption={t("dashboard.recordedTradingPurchases")}
                 tone="amber"
               />
+              <MetricCard
+                icon={Landmark}
+                label={t("dashboard.ledgerNet")}
+                value={formatOverviewMoney(data.ledgerBalance, locale)}
+                caption={`${data.ledgerCount} ${t("dashboard.ledgerEntries")}`}
+                tone="sky"
+              />
             </div>
-            <RecentTransactions />
-          </div>
 
-          <p className="mt-6 text-center text-[10px] text-[#9aa59e] dark:text-[#819087]">
-            <LocalizedText id="dashboard.footer" />
-          </p>
-        </main>
-      </div>
+            <MonthlyShamitiChart values={data.shamitiMonthly} />
+            <RecentActivities activities={data.activities} />
+          </div>
+        </div>
+      </main>
 
       <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#dfe6f0] bg-[#f7f9fd]/95 px-2 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-22px_rgba(15,35,67,0.6)] backdrop-blur dark:border-[#28364d] dark:bg-[#101a2b]/95 lg:hidden">
         <PrimaryNavigation active="Home" mobile />

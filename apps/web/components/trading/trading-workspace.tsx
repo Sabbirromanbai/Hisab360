@@ -39,6 +39,7 @@ import ProfileIconButton from "@/components/profile-icon-button"
 import ThemeToggle from "@/components/theme-toggle"
 import { tradingErrorMessages } from "@/lib/i18n/trading-messages"
 import { useLanguage } from "@/components/language-provider"
+import { useToast } from "@/components/toast-provider"
 import { TradingError, type TradingErrorCode } from "@/lib/trading/errors"
 import {
   calculateStock,
@@ -375,6 +376,7 @@ function MetricCard({
 
 export default function TradingWorkspace() {
   const { locale, t } = useLanguage()
+  const toast = useToast()
   const [data, setData] = useState<TradingData>(createEmptyTradingData)
   const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState<TradingErrorCode | null>(null)
@@ -400,6 +402,7 @@ export default function TradingWorkspace() {
           console.error(error)
           setLoadError("storage-unavailable")
         }
+        toast.error(t("toast.storageReadFailed"))
       } finally {
         setLoaded(true)
       }
@@ -422,7 +425,7 @@ export default function TradingWorkspace() {
     [data, reportPeriod],
   )
 
-  function persist(next: TradingData): boolean {
+  function persist(next: TradingData, notifySuccess = true): boolean {
     if (!loaded || loadError) return false
     try {
       saveTradingData(window.localStorage, next)
@@ -432,6 +435,7 @@ export default function TradingWorkspace() {
       setActionError(null)
       setLoadError(null)
       setNotice("trading.notice.saved")
+      if (notifySuccess) toast.success(t("toast.saved"))
       return true
     } catch (error) {
       if (error instanceof TradingError) {
@@ -440,6 +444,7 @@ export default function TradingWorkspace() {
         console.error(error)
         setActionError("save-failed")
       }
+      if (notifySuccess) toast.error(t("toast.storageWriteFailed"))
       return false
     }
   }
@@ -792,9 +797,13 @@ export default function TradingWorkspace() {
     } catch (error) {
       if (error instanceof TradingError) {
         setFormError(error.code)
+        toast.warning(t("toast.validation"), {
+          description: t(tradingErrorMessages[error.code]),
+        })
       } else {
         console.error(error)
         setFormError("invalid-data")
+        toast.error(t("toast.saveFailed"))
       }
     }
   }
@@ -821,7 +830,12 @@ export default function TradingWorkspace() {
                   : item,
               ),
             }
-      if (persist(next)) setNotice("trading.notice.archived")
+      if (persist(next, false)) {
+        setNotice("trading.notice.archived")
+        toast.success(t("toast.updated"))
+      } else {
+        toast.error(t("toast.saveFailed"))
+      }
     } else {
       const { kind, id } = confirmation
       const next: TradingData =
@@ -832,7 +846,12 @@ export default function TradingWorkspace() {
             : kind === "expense"
               ? { ...data, expenses: data.expenses.filter((item) => item.id !== id) }
               : { ...data, payments: data.payments.filter((item) => item.id !== id) }
-      if (persist(next)) setNotice("trading.notice.deleted")
+      if (persist(next, false)) {
+        setNotice("trading.notice.deleted")
+        toast.success(t("toast.deleted"))
+      } else {
+        toast.error(t("toast.deleteFailed"))
+      }
     }
     setConfirmation(null)
   }

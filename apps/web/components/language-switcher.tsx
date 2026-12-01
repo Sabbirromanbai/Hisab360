@@ -1,9 +1,12 @@
 "use client"
 
 import { useLanguage } from "@/components/language-provider"
+import { useToast } from "@/components/toast-provider"
+import { translate, type Locale } from "@/lib/i18n/messages"
 
 export default function LanguageSwitcher() {
   const { locale, setLocale, t, preferenceUnavailable } = useLanguage()
+  const toast = useToast()
   const nextLanguageKey =
     locale === "en" ? "language.bangla" : "language.english"
   const nextLanguage = t(nextLanguageKey)
@@ -15,7 +18,11 @@ export default function LanguageSwitcher() {
         aria-label={t("language.switchTo", { language: nextLanguage })}
         title={t("language.switchTo", { language: nextLanguage })}
         aria-pressed={locale === "bn"}
-        onClick={() => setLocale(locale === "en" ? "bn" : "en")}
+        onClick={() => {
+          const nextLocale: Locale = locale === "en" ? "bn" : "en"
+          setLocale(nextLocale)
+          toast.success(translate(nextLocale, "toast.settingsSaved"))
+        }}
         className="flex h-10 min-w-10 items-center justify-center rounded-full border border-[#e8ede9] bg-white px-2.5 text-[10px] font-bold text-emerald-900 transition-colors hover:bg-emerald-50 dark:border-white/10 dark:bg-white/[0.05] dark:text-emerald-100 dark:hover:bg-white/10 sm:hidden"
       >
         {locale === "en" ? "EN" : "বাংলা"}
@@ -29,7 +36,10 @@ export default function LanguageSwitcher() {
           type="button"
           aria-label={t("language.english")}
           aria-pressed={locale === "en"}
-          onClick={() => setLocale("en")}
+          onClick={() => {
+            setLocale("en")
+            if (locale !== "en") toast.success(translate("en", "toast.settingsSaved"))
+          }}
           className={`min-h-8 rounded-full px-1.5 transition-colors ${
             locale === "en"
               ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-400/20 dark:text-emerald-100"
@@ -42,7 +52,10 @@ export default function LanguageSwitcher() {
           type="button"
           aria-label={t("language.bangla")}
           aria-pressed={locale === "bn"}
-          onClick={() => setLocale("bn")}
+          onClick={() => {
+            setLocale("bn")
+            if (locale !== "bn") toast.success(translate("bn", "toast.settingsSaved"))
+          }}
           className={`min-h-8 rounded-full px-1.5 transition-colors ${
             locale === "bn"
               ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-400/20 dark:text-emerald-100"

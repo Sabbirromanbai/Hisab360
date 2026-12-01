@@ -20,6 +20,7 @@ import LanguageSwitcher from "@/components/language-switcher"
 import PrimaryNavigation from "@/components/primary-navigation"
 import ThemeToggle from "@/components/theme-toggle"
 import { useLanguage } from "@/components/language-provider"
+import { useToast } from "@/components/toast-provider"
 import { formatLedgerMoney, summarizeLedger } from "@/lib/ledger/calculations"
 import { loadLedgerData, saveLedgerData } from "@/lib/ledger/storage"
 import type { LedgerData, LedgerDirection, LedgerEntry } from "@/lib/ledger/types"
@@ -91,6 +92,7 @@ function Brand() {
 
 export default function LedgerWorkspace() {
   const { t, locale } = useLanguage()
+  const toast = useToast()
   const [data, setData] = useState<LedgerData>({ version: 1, entries: [] })
   const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -107,6 +109,7 @@ export default function LedgerWorkspace() {
       setLoadError(null)
     } catch {
       setLoadError(t("ledger.invalidData"))
+      toast.error(t("toast.storageReadFailed"))
     } finally {
       setLoaded(true)
     }
@@ -159,14 +162,16 @@ export default function LedgerWorkspace() {
     })
   }
 
-  function persist(next: LedgerData) {
+  function persist(next: LedgerData, notifySuccess = true) {
     try {
       saveLedgerData(window.localStorage, next)
       setData(next)
       setLoadError(null)
+      if (notifySuccess) toast.success(t("toast.saved"))
       return true
     } catch {
       setSaveError(t("ledger.saveError"))
+      if (notifySuccess) toast.error(t("toast.storageWriteFailed"))
       return false
     }
   }
@@ -180,14 +185,17 @@ export default function LedgerWorkspace() {
     const amount = parseAmount(draft.amount)
     if (!description) {
       setSaveError(t("ledger.invalidDescription"))
+      toast.warning(t("toast.validation"), { description: t("ledger.invalidDescription") })
       return
     }
     if (!category) {
       setSaveError(t("ledger.invalidCategory"))
+      toast.warning(t("toast.validation"), { description: t("ledger.invalidCategory") })
       return
     }
     if (amount === null) {
       setSaveError(t("ledger.invalidAmount"))
+      toast.warning(t("toast.validation"), { description: t("ledger.invalidAmount") })
       return
     }
 
@@ -210,18 +218,22 @@ export default function LedgerWorkspace() {
       ? data.entries.map((item) => (item.id === existing.id ? entry : item))
       : [entry, ...data.entries]
 
-    if (persist({ version: 1, entries })) {
+    if (persist({ version: 1, entries }, false)) {
       setDraft(null)
       setNotice(t("ledger.recordSaved"))
+      toast.success(existing ? t("toast.updated") : t("toast.saved"))
     }
   }
 
   function deleteEntry() {
     if (!deleteId) return
     const entries = data.entries.filter((entry) => entry.id !== deleteId)
-    if (persist({ version: 1, entries })) {
+    if (persist({ version: 1, entries }, false)) {
       setDeleteId(null)
       setNotice(t("ledger.recordDeleted"))
+      toast.success(t("toast.deleted"))
+    } else {
+      toast.error(t("toast.deleteFailed"))
     }
   }
 

@@ -8,6 +8,8 @@ import LanguageSwitcher from "@/components/language-switcher"
 import PrimaryNavigation from "@/components/primary-navigation"
 import ThemeToggle from "@/components/theme-toggle"
 import { useLanguage } from "@/components/language-provider"
+import { useToast } from "@/components/toast-provider"
+import { translate } from "@/lib/i18n/messages"
 
 const surface = {
   page: "bg-[#f1f5fb] text-[#172338] dark:bg-[#0b1321] dark:text-[#edf3ff]",
@@ -18,6 +20,7 @@ const surface = {
 export default function SettingsWorkspace() {
   const { t, locale, setLocale } = useLanguage()
   const { resolvedTheme, setTheme } = useTheme()
+  const toast = useToast()
   const [themeMounted, setThemeMounted] = useState(false)
 
   useEffect(() => {
@@ -87,7 +90,12 @@ export default function SettingsWorkspace() {
                     key={value}
                     type="button"
                     aria-pressed={locale === value}
-                    onClick={() => setLocale(value)}
+                    onClick={() => {
+                      if (locale !== value) {
+                        setLocale(value)
+                        toast.success(translate(value, "toast.settingsSaved"))
+                      }
+                    }}
                     className={`min-h-12 rounded-xl border px-3 text-sm font-bold transition-colors ${
                       locale === value
                         ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-200"
@@ -111,10 +119,10 @@ export default function SettingsWorkspace() {
                 </div>
               </div>
               <div className="mt-5 grid grid-cols-2 gap-2">
-                <button type="button" aria-pressed={currentTheme === "dark"} onClick={() => setTheme("dark")} className={`flex min-h-12 items-center justify-center gap-2 rounded-xl border px-3 text-sm font-bold ${currentTheme === "dark" ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-200" : "border-[#dce4ef] bg-white text-[#51627a] dark:border-[#33425b] dark:bg-[#101a2b] dark:text-[#bdc8d8]"}`}>
+                <button type="button" aria-pressed={currentTheme === "dark"} onClick={() => { if (currentTheme !== "dark") { setTheme("dark"); toast.success(t("toast.settingsSaved")) } }} className={`flex min-h-12 items-center justify-center gap-2 rounded-xl border px-3 text-sm font-bold ${currentTheme === "dark" ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-200" : "border-[#dce4ef] bg-white text-[#51627a] dark:border-[#33425b] dark:bg-[#101a2b] dark:text-[#bdc8d8]"}`}>
                   <Moon className="size-4" /> {t("settings.darkTheme")}
                 </button>
-                <button type="button" aria-pressed={currentTheme === "light"} onClick={() => setTheme("light")} className={`flex min-h-12 items-center justify-center gap-2 rounded-xl border px-3 text-sm font-bold ${currentTheme === "light" ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-200" : "border-[#dce4ef] bg-white text-[#51627a] dark:border-[#33425b] dark:bg-[#101a2b] dark:text-[#bdc8d8]"}`}>
+                <button type="button" aria-pressed={currentTheme === "light"} onClick={() => { if (currentTheme !== "light") { setTheme("light"); toast.success(t("toast.settingsSaved")) } }} className={`flex min-h-12 items-center justify-center gap-2 rounded-xl border px-3 text-sm font-bold ${currentTheme === "light" ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-200" : "border-[#dce4ef] bg-white text-[#51627a] dark:border-[#33425b] dark:bg-[#101a2b] dark:text-[#bdc8d8]"}`}>
                   <Sun className="size-4" /> {t("settings.lightTheme")}
                 </button>
               </div>

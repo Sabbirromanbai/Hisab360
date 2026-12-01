@@ -43,6 +43,7 @@ import CurrentDate from "@/components/current-date"
 import DashboardGreeting from "@/components/dashboard-greeting"
 import LanguageSwitcher from "@/components/language-switcher"
 import { useLanguage } from "@/components/language-provider"
+import { useToast } from "@/components/toast-provider"
 import PrimaryNavigation from "@/components/primary-navigation"
 import ThemeToggle from "@/components/theme-toggle"
 import {
@@ -1445,6 +1446,7 @@ export default function ShamitiWorkspace({
   initialData: ShamitiData
 }) {
   const { t } = useLanguage()
+  const toast = useToast()
   const [data, setData] = useState(initialData)
   const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -1472,6 +1474,7 @@ export default function ShamitiWorkspace({
           ? error.message
           : "Saved Shamiti data could not be loaded.",
       )
+      toast.error(t("toast.storageReadFailed"))
     } finally {
       setLoaded(true)
     }
@@ -1563,6 +1566,7 @@ export default function ShamitiWorkspace({
       saveShamitiData(window.localStorage, nextData)
       setData(nextData)
       setNotice({ type: "entry", entryKind: draft.kind })
+      toast.success(draft.mode === "replace" ? t("toast.updated") : t("toast.saved"))
       setDraft(null)
       if (returnToMember) {
         setMemberOpen(true)
@@ -1572,6 +1576,9 @@ export default function ShamitiWorkspace({
       setSaveError(
         error instanceof Error ? error.message : "The entry could not be saved.",
       )
+      toast.error(t("toast.saveFailed"), {
+        description: error instanceof Error ? error.message : undefined,
+      })
     } finally {
       setBusy(false)
     }
@@ -1600,10 +1607,12 @@ export default function ShamitiWorkspace({
         fileName,
       )
       setNotice({ type: "backup" })
+      toast.success(t("toast.backupDownloaded"))
     } catch (error) {
       setTransferError(
         error instanceof Error ? error.message : "The backup could not be downloaded.",
       )
+      toast.error(t("toast.backupDownloadFailed"))
     } finally {
       setTransferBusy(false)
     }
@@ -1624,6 +1633,9 @@ export default function ShamitiWorkspace({
     setPendingRestore(null)
     if (file.size > SHAMITI_BACKUP_MAX_BYTES) {
       setTransferError("Backup files must be 5 MB or smaller.")
+      toast.error(t("toast.restoreFailed"), {
+        description: "Backup files must be 5 MB or smaller.",
+      })
       return
     }
 
@@ -1632,12 +1644,14 @@ export default function ShamitiWorkspace({
       const serialized = await file.text()
       parseShamitiBackup(serialized, initialData)
       setPendingRestore({ fileName: file.name, serialized })
+      toast.success(t("toast.backupValidated"))
     } catch (error) {
       setTransferError(
         error instanceof Error
           ? error.message
           : "The selected backup could not be read.",
       )
+      toast.error(t("toast.restoreFailed"))
     } finally {
       setTransferBusy(false)
     }
@@ -1698,10 +1712,12 @@ export default function ShamitiWorkspace({
       setLoadError(null)
       setPendingRestore(null)
       setNotice({ type: "restore" })
+      toast.success(t("toast.restoreSucceeded"))
     } catch (error) {
       setTransferError(
         error instanceof Error ? error.message : "The backup could not be restored.",
       )
+      toast.error(t("toast.restoreFailed"))
     } finally {
       setTransferBusy(false)
     }
@@ -1724,12 +1740,14 @@ export default function ShamitiWorkspace({
         `hisab360-shamiti-2026-${dateStamp()}.xlsx`,
       )
       setNotice({ type: "excel" })
+      toast.success(t("toast.exported"))
     } catch (error) {
       setTransferError(
         error instanceof Error
           ? error.message
           : "The Excel workbook could not be exported.",
       )
+      toast.error(t("toast.exportFailed"))
     } finally {
       setTransferBusy(false)
     }

@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { MoonStar, Sunrise, Sun } from "lucide-react"
 import { useLanguage } from "@/components/language-provider"
 import type { TranslationKey } from "@/lib/i18n/messages"
 
@@ -63,8 +64,22 @@ export default function DashboardGreeting() {
   }, [])
 
   return (
-    <>
-      {t(greetingKeys[period])}, Rana Bai
-    </>
+    <span className="inline-flex items-center gap-2.5">
+      <span
+        aria-hidden="true"
+        className="dashboard-greeting-icon flex size-9 shrink-0 items-center justify-center rounded-full border border-amber-200/70 bg-amber-50 text-amber-600 dark:border-amber-300/15 dark:bg-amber-300/10 dark:text-amber-200"
+      >
+        {period === "morning" ? (
+          <Sunrise className="size-[18px]" />
+        ) : period === "afternoon" ? (
+          <Sun className="size-[18px]" />
+        ) : (
+          <MoonStar className="size-[18px]" />
+        )}
+      </span>
+      <span className="dashboard-greeting-gradient">
+        {t(greetingKeys[period])}, Rana Bai
+      </span>
+    </span>
   )
 }
