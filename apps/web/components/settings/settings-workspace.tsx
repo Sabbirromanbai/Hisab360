@@ -1,14 +1,17 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { CalendarDays, Languages, Moon, Sun, UserRound, Wallet } from "lucide-react"
+import Link from "next/link"
+import { CalendarDays, CloudUpload, Languages, LogOut, Moon, RefreshCw, Sun, UserRound, Wallet } from "lucide-react"
 import { useTheme } from "next-themes"
 import CurrentDate from "@/components/current-date"
 import LanguageSwitcher from "@/components/language-switcher"
 import PrimaryNavigation from "@/components/primary-navigation"
 import ThemeToggle from "@/components/theme-toggle"
 import { useLanguage } from "@/components/language-provider"
+import { useSync } from "@/components/sync-provider"
 import { useToast } from "@/components/toast-provider"
+import { signOut } from "@/lib/auth-client"
 import { translate } from "@/lib/i18n/messages"
 import {
   DISPLAY_NAME_MAX_LENGTH,
@@ -26,8 +29,26 @@ export default function SettingsWorkspace() {
   const { t, locale, setLocale } = useLanguage()
   const { resolvedTheme, setTheme } = useTheme()
   const toast = useToast()
+  const sync = useSync()
   const [themeMounted, setThemeMounted] = useState(false)
   const [displayName, setDisplayName] = useState("")
+  const [signingOut, setSigningOut] = useState(false)
+
+  async function handleSyncNow() {
+    await sync.syncNow()
+    toast.success(t("sync.synced"))
+  }
+
+  async function handleSignOut() {
+    setSigningOut(true)
+    try {
+      await signOut()
+    } catch {
+      // Even if the server call fails, return to the login page; the
+      // session cookie will be re-checked there.
+    }
+    window.location.assign("/login")
+  }
 
   useEffect(() => {
     setThemeMounted(true)
@@ -166,6 +187,65 @@ export default function SettingsWorkspace() {
               <button type="button" onClick={saveDisplayNameSetting} className="mt-3 flex min-h-12 w-full items-center justify-center rounded-xl bg-emerald-600 px-3 text-sm font-bold text-white transition-colors hover:bg-emerald-700">
                 {t("settings.saveDisplayName")}
               </button>
+            </section>
+
+            <section className={`${surface.panel} p-5`}>
+              <div className="flex items-center gap-3">
+                <div className="flex size-10 items-center justify-center rounded-[14px] bg-sky-100 text-sky-700 dark:bg-sky-400/15 dark:text-sky-300"><CloudUpload className="size-5" /></div>
+                <div>
+                  <h2 className="text-[15px] font-semibold text-[#1b2a40] dark:text-[#f1f5ff]">{t("sync.title")}</h2>
+                  <p className="mt-1 text-xs text-[#718098] dark:text-[#a7b3c8]">{t("sync.description")}</p>
+                </div>
+              </div>
+              {sync.userEmail ? (
+                <>
+                  <p className="mt-5 text-sm font-semibold text-[#203049] dark:text-[#edf3ff]">
+                    {t("sync.signedInAs", { email: sync.userEmail })}
+                  </p>
+                  <p className="mt-1.5 text-xs text-[#718098] dark:text-[#a7b3c8]">
+                    {sync.lastSyncedAt
+                      ? t("sync.lastSynced", {
+                          time: new Date(sync.lastSyncedAt).toLocaleString(
+                            locale === "bn" ? "bn-BD" : "en-GB",
+                            { timeZone: "Asia/Dhaka" },
+                          ),
+                        })
+                      : t("sync.neverSynced")}
+                  </p>
+                  <div className="mt-4 grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSyncNow}
+                      disabled={sync.syncing}
+                      className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 text-sm font-bold text-white transition-colors hover:bg-emerald-700 disabled:opacity-70"
+                    >
+                      <RefreshCw className={`size-4 ${sync.syncing ? "animate-spin" : ""}`} />
+                      {sync.syncing ? t("sync.syncing") : t("sync.syncNow")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSignOut}
+                      disabled={signingOut}
+                      className="flex min-h-12 items-center justify-center gap-2 rounded-xl border border-[#dce4ef] bg-white px-3 text-sm font-bold text-[#51627a] transition-colors hover:border-rose-300 hover:text-rose-700 disabled:opacity-70 dark:border-[#33425b] dark:bg-[#101a2b] dark:text-[#bdc8d8] dark:hover:border-rose-400/40 dark:hover:text-rose-300"
+                    >
+                      <LogOut className="size-4" />
+                      {t("sync.signOut")}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="mt-5 text-sm text-[#51627a] dark:text-[#bdc8d8]">
+                    {t("sync.notSignedIn")}
+                  </p>
+                  <Link
+                    href="/login"
+                    className="mt-4 flex min-h-12 w-full items-center justify-center rounded-xl bg-emerald-600 px-3 text-sm font-bold text-white transition-colors hover:bg-emerald-700"
+                  >
+                    {t("sync.goToSignIn")}
+                  </Link>
+                </>
+              )}
             </section>
           </div>
         </div>

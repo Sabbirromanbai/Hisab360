@@ -4,6 +4,7 @@ import "@workspace/ui/globals.css"
 import { ThemeProvider } from "@/components/theme-provider"
 import { LanguageProvider } from "@/components/language-provider"
 import ToastProvider from "@/components/toast-provider"
+import SyncProvider from "@/components/sync-provider"
 import { cn } from "@workspace/ui/lib/utils";
 
 const geist = Geist({subsets:['latin'],variable:'--font-sans'})
@@ -27,7 +28,9 @@ export default function RootLayout({
       <body>
         <ThemeProvider>
           <LanguageProvider>
-            <ToastProvider>{children}</ToastProvider>
+            <ToastProvider>
+              <SyncProvider>{children}</SyncProvider>
+            </ToastProvider>
           </LanguageProvider>
         </ThemeProvider>
       </body>
