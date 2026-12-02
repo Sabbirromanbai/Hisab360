@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { MoonStar, Sunrise, Sun } from "lucide-react"
 import { useLanguage } from "@/components/language-provider"
 import type { TranslationKey } from "@/lib/i18n/messages"
+import { loadDisplayName } from "@/lib/settings/display-name"
 
 type GreetingPeriod = "morning" | "afternoon" | "evening"
 
@@ -40,6 +41,11 @@ function getGreetingPeriod(date: Date): GreetingPeriod {
 export default function DashboardGreeting() {
   const { t } = useLanguage()
   const [period, setPeriod] = useState<GreetingPeriod>("morning")
+  const [displayName, setDisplayName] = useState("")
+
+  useEffect(() => {
+    setDisplayName(loadDisplayName(window.localStorage))
+  }, [])
 
   useEffect(() => {
     function updateGreeting() {
@@ -78,7 +84,8 @@ export default function DashboardGreeting() {
         )}
       </span>
       <span className="dashboard-greeting-gradient">
-        {t(greetingKeys[period])}, Rana Bai
+        {t(greetingKeys[period])}
+        {displayName ? `, ${displayName}` : ""}
       </span>
     </span>
   )

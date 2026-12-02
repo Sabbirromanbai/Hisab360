@@ -1,15 +1,26 @@
 "use client"
 
-import { useEffect, useMemo, useState, type FormEvent } from "react"
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react"
 import {
   AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
   CalendarDays,
+  Download,
+  LoaderCircle,
   Pencil,
   Plus,
   Search,
+  ShieldCheck,
   Trash2,
+  Upload,
   Wallet,
   X,
 } from "lucide-react"
@@ -22,7 +33,18 @@ import ThemeToggle from "@/components/theme-toggle"
 import { useLanguage } from "@/components/language-provider"
 import { useToast } from "@/components/toast-provider"
 import { formatLedgerMoney, summarizeLedger } from "@/lib/ledger/calculations"
-import { loadLedgerData, saveLedgerData } from "@/lib/ledger/storage"
+import {
+  LEDGER_STORAGE_KEY,
+  loadLedgerData,
+  saveLedgerData,
+} from "@/lib/ledger/storage"
+import {
+  LEDGER_BACKUP_MAX_BYTES,
+  parseLedgerBackup,
+  restoreLedgerBackup,
+  serializeLedgerBackup,
+  serializeLedgerRawStorageSnapshot,
+} from "@/lib/ledger/backup"
 import type { LedgerData, LedgerDirection, LedgerEntry } from "@/lib/ledger/types"
 
 type Draft = {
@@ -36,6 +58,31 @@ type Draft = {
 }
 
 type SortOrder = "newest" | "oldest" | "description" | "amount"
+
+type PendingRestore = { fileName: string; serialized: string }
+
+function dateStamp(date = new Date()): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, "0")
+  const day = String(date.getDate()).padStart(2, "0")
+  return `${year}-${month}-${day}`
+}
+
+function downloadFile(blob: Blob, fileName: string): void {
+  const objectUrl = URL.createObjectURL(blob)
+  const link = document.createElement("a")
+  link.href = objectUrl
+  link.download = fileName
+  link.rel = "noopener"
+  document.body.appendChild(link)
+
+  try {
+    link.click()
+  } finally {
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+  }
+}
 
 const colors = {
   page: "bg-[#f1f5fb] text-[#172338] dark:bg-[#0b1321] dark:text-[#edf3ff]",
@@ -102,6 +149,10 @@ export default function LedgerWorkspace() {
   const [sort, setSort] = useState<SortOrder>("newest")
   const [draft, setDraft] = useState<Draft | null>(null)
   const [deleteId, setDeleteId] = useState<string | null>(null)
+  const [transferBusy, setTransferBusy] = useState(false)
+  const [transferError, setTransferError] = useState<string | null>(null)
+  const [pendingRestore, setPendingRestore] = useState<PendingRestore | null>(null)
+  const restoreInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     try {
@@ -222,6 +273,128 @@ export default function LedgerWorkspace() {
       setDraft(null)
       setNotice(t("ledger.recordSaved"))
       toast.success(existing ? t("toast.updated") : t("toast.saved"))
+    }
+  }
+
+  function downloadBackup(): void {
+    setTransferError(null)
+    setNotice(null)
+    setTransferBusy(true)
+
+    try {
+      const currentData = loadLedgerData(window.localStorage)
+      const serialized = serializeLedgerBackup(currentData)
+      downloadFile(
+        new Blob([serialized], { type: "application/json;charset=utf-8" }),
+        `hisab360-ledger-backup-${dateStamp()}.json`,
+      )
+      toast.success(t("toast.backupDownloaded"))
+    } catch (error) {
+      setTransferError(
+        error instanceof Error ? error.message : "The backup could not be downloaded.",
+      )
+      toast.error(t("toast.backupDownloadFailed"))
+    } finally {
+      setTransferBusy(false)
+    }
+  }
+
+  async function handleBackupSelection(
+    event: ChangeEvent<HTMLInputElement>,
+  ): Promise<void> {
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    input.value = ""
+    if (!file) {
+      return
+    }
+
+    setTransferError(null)
+    setNotice(null)
+    setPendingRestore(null)
+    if (file.size > LEDGER_BACKUP_MAX_BYTES) {
+      setTransferError("Backup files must be 5 MB or smaller.")
+      toast.error(t("toast.restoreFailed"), {
+        description: "Backup files must be 5 MB or smaller.",
+      })
+      return
+    }
+
+    setTransferBusy(true)
+    try {
+      const serialized = await file.text()
+      parseLedgerBackup(serialized)
+      setPendingRestore({ fileName: file.name, serialized })
+      toast.success(t("toast.backupValidated"))
+    } catch (error) {
+      setTransferError(
+        error instanceof Error
+          ? error.message
+          : "The selected backup could not be read.",
+      )
+      toast.error(t("toast.restoreFailed"))
+    } finally {
+      setTransferBusy(false)
+    }
+  }
+
+  function confirmRestore(): void {
+    if (!pendingRestore) {
+      return
+    }
+
+    setTransferBusy(true)
+    setTransferError(null)
+    setNotice(null)
+
+    try {
+      const storage = window.localStorage
+      const currentRawValue = storage.getItem(LEDGER_STORAGE_KEY)
+      const restoreTime = new Date()
+      const exportedAt = restoreTime.toISOString()
+      let beforeRestoreBackup: string
+      let beforeRestoreFileName: string
+
+      try {
+        const currentData = loadLedgerData(storage)
+        beforeRestoreBackup = serializeLedgerBackup(currentData, exportedAt)
+        beforeRestoreFileName = `hisab360-ledger-pre-restore-backup-${dateStamp(restoreTime)}.json`
+      } catch {
+        if (currentRawValue === null) {
+          throw new Error(
+            "Current Ledger data could not be read, so restore was cancelled.",
+          )
+        }
+        beforeRestoreBackup = serializeLedgerRawStorageSnapshot(
+          currentRawValue,
+          exportedAt,
+        )
+        beforeRestoreFileName = `hisab360-ledger-pre-restore-raw-${dateStamp(restoreTime)}.json`
+      }
+
+      downloadFile(
+        new Blob([beforeRestoreBackup], {
+          type: "application/json;charset=utf-8",
+        }),
+        beforeRestoreFileName,
+      )
+
+      const restoredData = restoreLedgerBackup(
+        storage,
+        pendingRestore.serialized,
+        currentRawValue,
+      )
+      setData(restoredData)
+      setLoadError(null)
+      setPendingRestore(null)
+      toast.success(t("toast.restoreSucceeded"))
+    } catch (error) {
+      setTransferError(
+        error instanceof Error ? error.message : "The backup could not be restored.",
+      )
+      toast.error(t("toast.restoreFailed"))
+    } finally {
+      setTransferBusy(false)
     }
   }
 
@@ -450,6 +623,54 @@ export default function LedgerWorkspace() {
               </>
             )}
           </section>
+
+          <section className={`${colors.panel} p-4 sm:p-5`}>
+            <div className="flex items-center gap-2">
+              <ShieldCheck aria-hidden="true" className="size-4 text-emerald-700 dark:text-emerald-300" />
+              <h2 className="text-[15px] font-semibold text-[#1b2a40] dark:text-[#f1f5ff]">{t("ledger.protection.title")}</h2>
+            </div>
+            <p className="mt-1 text-xs text-[#718098] dark:text-[#a7b3c8]">{t("ledger.protection.detail")}</p>
+            <p className="mt-3 text-xs leading-5 text-[#718098] dark:text-[#a7b3c8]">{t("ledger.protection.description")}</p>
+            <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!loaded || transferBusy}
+                onClick={downloadBackup}
+                className="h-12 min-w-0 justify-start gap-2 rounded-xl border-emerald-200 bg-emerald-50/70 px-3 text-xs font-bold whitespace-normal text-emerald-900 hover:bg-emerald-100 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08] dark:text-emerald-100 dark:hover:bg-emerald-400/[0.14]"
+              >
+                {transferBusy ? (
+                  <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+                ) : (
+                  <Download aria-hidden="true" className="size-4" />
+                )}
+                {t("ledger.protection.downloadBackup")}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!loaded || transferBusy}
+                onClick={() => restoreInputRef.current?.click()}
+                className="h-12 min-w-0 justify-start gap-2 rounded-xl px-3 text-xs font-bold whitespace-normal"
+              >
+                <Upload aria-hidden="true" className="size-4" />
+                {t("ledger.protection.restoreBackup")}
+              </Button>
+              <input
+                ref={restoreInputRef}
+                type="file"
+                accept=".json,application/json"
+                aria-label={t("ledger.protection.chooseFile")}
+                className="sr-only"
+                onChange={handleBackupSelection}
+              />
+            </div>
+            {transferError ? (
+              <p role="alert" className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-200">
+                {transferError}
+              </p>
+            ) : null}
+          </section>
         </div>
       </main>
 
@@ -513,6 +734,31 @@ export default function LedgerWorkspace() {
             <div className="mt-5 flex gap-2">
               <Button type="button" variant="outline" onClick={() => setDeleteId(null)} className="h-12 flex-1 rounded-xl">{t("common.cancel")}</Button>
               <Button type="button" onClick={deleteEntry} className="h-12 flex-1 rounded-xl bg-rose-600 text-white hover:bg-rose-700">{t("trading.action.delete")}</Button>
+            </div>
+          </section>
+        </div>
+      ) : null}
+
+      {pendingRestore ? (
+        <div className="fixed inset-0 z-[70] flex items-end justify-center bg-[#091222]/60 p-0 backdrop-blur-[2px] sm:items-center sm:p-5" role="presentation">
+          <section role="alertdialog" aria-modal="true" aria-labelledby="ledger-restore-title" aria-describedby="ledger-restore-description" className="w-full rounded-t-[26px] border border-[#dfe6f0] bg-[#f7f9fd] p-5 dark:border-[#293850] dark:bg-[#101a2b] sm:max-w-md sm:rounded-[24px]">
+            <div className="flex items-start gap-3">
+              <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-200">
+                <ShieldCheck aria-hidden="true" className="size-5" />
+              </div>
+              <div className="min-w-0">
+                <h2 id="ledger-restore-title" className="text-lg font-bold text-[#1b2a40] dark:text-white">{t("ledger.restore.confirmTitle")}</h2>
+                <p id="ledger-restore-description" className="mt-2 break-all text-sm leading-6 text-[#718098] dark:text-[#a7b3c8]">
+                  {t("ledger.restore.confirmDescription", { fileName: pendingRestore.fileName })}
+                </p>
+              </div>
+            </div>
+            {transferError ? <p role="alert" className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-200">{transferError}</p> : null}
+            <div className="mt-5 flex gap-2">
+              <Button type="button" variant="outline" disabled={transferBusy} autoFocus onClick={() => { setPendingRestore(null); setTransferError(null) }} className="h-12 flex-1 rounded-xl">{t("common.cancel")}</Button>
+              <Button type="button" disabled={transferBusy} onClick={confirmRestore} className="h-12 flex-1 rounded-xl bg-rose-600 text-white hover:bg-rose-700">
+                {transferBusy ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : t("ledger.restore.confirm")}
+              </Button>
             </div>
           </section>
         </div>

@@ -40,6 +40,9 @@ test("ledger summary separates money in and money out", () => {
 test("ledger money formatting is in BDT", () => {
   assert.equal(formatLedgerMoney(125050, "en"), "৳ 1,250.50")
   assert.equal(formatLedgerMoney(125050, "bn"), "৳ ১,২৫০.৫০")
+  // Whole-taka amounts match the rest of the app: no trailing fraction.
+  assert.equal(formatLedgerMoney(0, "en"), "৳ 0")
+  assert.equal(formatLedgerMoney(150000, "en"), "৳ 1,500")
 })
 
 test("ledger storage round trip preserves entries and identities", () => {

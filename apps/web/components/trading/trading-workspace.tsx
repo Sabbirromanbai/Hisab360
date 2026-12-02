@@ -3,7 +3,9 @@
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
+  type ChangeEvent,
   type FormEvent,
   type ReactNode,
 } from "react"
@@ -17,15 +19,19 @@ import {
   CalendarDays,
   ChartNoAxesCombined,
   CreditCard,
+  Download,
   LayoutDashboard,
+  LoaderCircle,
   Package,
   Pencil,
   Plus,
   ReceiptText,
   Search,
+  ShieldCheck,
   ShoppingCart,
   Trash2,
   Truck,
+  Upload,
   UsersRound,
   Wallet,
   X,
@@ -62,6 +68,13 @@ import {
   saveTradingData,
   TRADING_STORAGE_KEY,
 } from "@/lib/trading/storage"
+import {
+  parseTradingBackup,
+  restoreTradingBackup,
+  serializeTradingBackup,
+  serializeTradingRawStorageSnapshot,
+  TRADING_BACKUP_MAX_BYTES,
+} from "@/lib/trading/backup"
 import type {
   MoneyMinor,
   Purchase,
@@ -191,6 +204,31 @@ function localDate(): string {
 function localMonth(): string {
   return localDate().slice(0, 7)
 }
+
+function dateStamp(date = new Date()): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, "0")
+  const day = String(date.getDate()).padStart(2, "0")
+  return `${year}-${month}-${day}`
+}
+
+function downloadFile(blob: Blob, fileName: string): void {
+  const objectUrl = URL.createObjectURL(blob)
+  const link = document.createElement("a")
+  link.href = objectUrl
+  link.download = fileName
+  link.rel = "noopener"
+  document.body.appendChild(link)
+
+  try {
+    link.click()
+  } finally {
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+  }
+}
+
+type PendingRestore = { fileName: string; serialized: string }
 
 function newLineDraft(): LineDraft {
   return { key: crypto.randomUUID(), productId: "", quantity: "1", unitPrice: "" }
@@ -389,6 +427,10 @@ export default function TradingWorkspace() {
   const [sortOrder, setSortOrder] = useState<SortOrder>("newest")
   const [reportPeriod, setReportPeriod] = useState("all")
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
+  const [transferBusy, setTransferBusy] = useState(false)
+  const [transferError, setTransferError] = useState<string | null>(null)
+  const [pendingRestore, setPendingRestore] = useState<PendingRestore | null>(null)
+  const restoreInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     function load() {
@@ -455,6 +497,128 @@ export default function TradingWorkspace() {
     setFormError(null)
     setQuery("")
     setNotice(null)
+  }
+
+  function downloadBackup(): void {
+    setTransferError(null)
+    setNotice(null)
+    setTransferBusy(true)
+
+    try {
+      const currentData = loadTradingData(window.localStorage)
+      const serialized = serializeTradingBackup(currentData)
+      downloadFile(
+        new Blob([serialized], { type: "application/json;charset=utf-8" }),
+        `hisab360-trading-backup-${dateStamp()}.json`,
+      )
+      toast.success(t("toast.backupDownloaded"))
+    } catch (error) {
+      setTransferError(
+        error instanceof Error ? error.message : "The backup could not be downloaded.",
+      )
+      toast.error(t("toast.backupDownloadFailed"))
+    } finally {
+      setTransferBusy(false)
+    }
+  }
+
+  async function handleBackupSelection(
+    event: ChangeEvent<HTMLInputElement>,
+  ): Promise<void> {
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    input.value = ""
+    if (!file) {
+      return
+    }
+
+    setTransferError(null)
+    setNotice(null)
+    setPendingRestore(null)
+    if (file.size > TRADING_BACKUP_MAX_BYTES) {
+      setTransferError("Backup files must be 5 MB or smaller.")
+      toast.error(t("toast.restoreFailed"), {
+        description: "Backup files must be 5 MB or smaller.",
+      })
+      return
+    }
+
+    setTransferBusy(true)
+    try {
+      const serialized = await file.text()
+      parseTradingBackup(serialized)
+      setPendingRestore({ fileName: file.name, serialized })
+      toast.success(t("toast.backupValidated"))
+    } catch (error) {
+      setTransferError(
+        error instanceof Error
+          ? error.message
+          : "The selected backup could not be read.",
+      )
+      toast.error(t("toast.restoreFailed"))
+    } finally {
+      setTransferBusy(false)
+    }
+  }
+
+  function confirmRestore(): void {
+    if (!pendingRestore) {
+      return
+    }
+
+    setTransferBusy(true)
+    setTransferError(null)
+    setNotice(null)
+
+    try {
+      const storage = window.localStorage
+      const currentRawValue = storage.getItem(TRADING_STORAGE_KEY)
+      const restoreTime = new Date()
+      const exportedAt = restoreTime.toISOString()
+      let beforeRestoreBackup: string
+      let beforeRestoreFileName: string
+
+      try {
+        const currentData = loadTradingData(storage)
+        beforeRestoreBackup = serializeTradingBackup(currentData, exportedAt)
+        beforeRestoreFileName = `hisab360-trading-pre-restore-backup-${dateStamp(restoreTime)}.json`
+      } catch {
+        if (currentRawValue === null) {
+          throw new Error(
+            "Current Trading data could not be read, so restore was cancelled.",
+          )
+        }
+        beforeRestoreBackup = serializeTradingRawStorageSnapshot(
+          currentRawValue,
+          exportedAt,
+        )
+        beforeRestoreFileName = `hisab360-trading-pre-restore-raw-${dateStamp(restoreTime)}.json`
+      }
+
+      downloadFile(
+        new Blob([beforeRestoreBackup], {
+          type: "application/json;charset=utf-8",
+        }),
+        beforeRestoreFileName,
+      )
+
+      const restoredData = restoreTradingBackup(
+        storage,
+        pendingRestore.serialized,
+        currentRawValue,
+      )
+      setData(restoredData)
+      setLoadError(null)
+      setPendingRestore(null)
+      toast.success(t("toast.restoreSucceeded"))
+    } catch (error) {
+      setTransferError(
+        error instanceof Error ? error.message : "The backup could not be restored.",
+      )
+      toast.error(t("toast.restoreFailed"))
+    } finally {
+      setTransferBusy(false)
+    }
   }
 
   function startProductForm(product?: TradingProduct) {
@@ -1938,6 +2102,54 @@ export default function TradingWorkspace() {
             </ul>
           )}
         </section>
+
+        <section className="rounded-[24px] border border-[#e1e8f2] bg-white p-4 shadow-[0_12px_30px_-24px_rgba(27,45,75,0.5)] dark:border-[#28364d] dark:bg-[#141f32] sm:p-5">
+          <div className="flex items-center gap-2">
+            <ShieldCheck aria-hidden="true" className="size-4 text-emerald-700 dark:text-emerald-200" />
+            <h3 className="font-semibold text-[#21372a] dark:text-white">{t("trading.protection.title")}</h3>
+          </div>
+          <p className="mt-1 text-xs text-[#7d8b81] dark:text-[#a0aca4]">{t("trading.protection.detail")}</p>
+          <p className="mt-3 text-xs leading-5 text-[#7d8b81] dark:text-[#a0aca4]">{t("trading.protection.description")}</p>
+          <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!loaded || transferBusy}
+              onClick={downloadBackup}
+              className="h-12 min-w-0 justify-start gap-2 rounded-xl border-emerald-200 bg-emerald-50/70 px-3 text-xs font-bold whitespace-normal text-emerald-900 hover:bg-emerald-100 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08] dark:text-emerald-100 dark:hover:bg-emerald-400/[0.14]"
+            >
+              {transferBusy ? (
+                <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+              ) : (
+                <Download aria-hidden="true" className="size-4" />
+              )}
+              {t("trading.protection.downloadBackup")}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!loaded || transferBusy}
+              onClick={() => restoreInputRef.current?.click()}
+              className="h-12 min-w-0 justify-start gap-2 rounded-xl px-3 text-xs font-bold whitespace-normal"
+            >
+              <Upload aria-hidden="true" className="size-4" />
+              {t("trading.protection.restoreBackup")}
+            </Button>
+            <input
+              ref={restoreInputRef}
+              type="file"
+              accept=".json,application/json"
+              aria-label={t("trading.protection.chooseFile")}
+              className="sr-only"
+              onChange={handleBackupSelection}
+            />
+          </div>
+          {transferError ? (
+            <p role="alert" className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-200">
+              {transferError}
+            </p>
+          ) : null}
+        </section>
       </div>
     )
   }
@@ -2111,6 +2323,58 @@ export default function TradingWorkspace() {
                   </Button>
                 </div>
               </div>
+            </div>
+          ) : null}
+
+          {pendingRestore ? (
+            <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/45 p-3 backdrop-blur-[2px] sm:items-center sm:p-5">
+              <section role="alertdialog" aria-modal="true" aria-labelledby="trading-restore-title" aria-describedby="trading-restore-description" className="w-full max-w-md rounded-[24px] border border-[#dfe6f0] bg-white p-5 shadow-2xl dark:border-[#33425b] dark:bg-[#141f32]">
+                <div className="flex items-start gap-3">
+                  <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-200">
+                    <ShieldCheck aria-hidden="true" className="size-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 id="trading-restore-title" className="text-base font-bold text-[#1b2a40] dark:text-white">
+                      {t("trading.restore.confirmTitle")}
+                    </h2>
+                    <p id="trading-restore-description" className="mt-1 break-all text-xs leading-5 text-[#718098] dark:text-[#a7b3c8]">
+                      {t("trading.restore.confirmDescription", { fileName: pendingRestore.fileName })}
+                    </p>
+                  </div>
+                </div>
+                {transferError ? (
+                  <p role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-200">
+                    {transferError}
+                  </p>
+                ) : null}
+                <div className="mt-5 grid grid-cols-2 gap-2.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={transferBusy}
+                    autoFocus
+                    onClick={() => {
+                      setPendingRestore(null)
+                      setTransferError(null)
+                    }}
+                    className="h-12 rounded-xl text-sm font-bold"
+                  >
+                    {t("common.cancel")}
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={transferBusy}
+                    onClick={confirmRestore}
+                    className="h-12 rounded-xl bg-rose-700 text-sm font-bold text-white hover:bg-rose-800"
+                  >
+                    {transferBusy ? (
+                      <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+                    ) : (
+                      t("trading.restore.confirm")
+                    )}
+                  </Button>
+                </div>
+              </section>
             </div>
           ) : null}
         </main>

@@ -2,6 +2,8 @@ import type { LedgerData, LedgerEntry } from "@/lib/ledger/types"
 
 export const LEDGER_STORAGE_KEY = "hisab360:ledger:v1"
 
+type StoragePort = Pick<Storage, "getItem" | "setItem">
+
 export function createEmptyLedgerData(): LedgerData {
   return { version: 1, entries: [] }
 }
@@ -47,12 +49,12 @@ export function parseLedgerData(raw: string): LedgerData {
   return { version: 1, entries: value.entries }
 }
 
-export function loadLedgerData(storage: Storage): LedgerData {
+export function loadLedgerData(storage: StoragePort): LedgerData {
   const raw = storage.getItem(LEDGER_STORAGE_KEY)
   if (raw === null) return createEmptyLedgerData()
   return parseLedgerData(raw)
 }
 
-export function saveLedgerData(storage: Storage, data: LedgerData): void {
+export function saveLedgerData(storage: StoragePort, data: LedgerData): void {
   storage.setItem(LEDGER_STORAGE_KEY, JSON.stringify(data))
 }
