@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HISAB360 glyph: ledger columns under a 360-degree sweep arc.
+     Same geometry as apps/web/public/icons/hisab360-mark.svg,
+     expressed as a vector so the launcher icon needs no PNG assets. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 360 sweep arc -->
+    <path
+        android:pathData="M27,71.7 A31.2,31.2 0 1 1 81.9,73.4"
+        android:strokeColor="#10B981"
+        android:strokeWidth="6.3"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <!-- arc start dot -->
+    <path
+        android:pathData="M23.8,71.7 a3.2,3.2 0 1,0 6.4,0 a3.2,3.2 0 1,0 -6.4,0"
+        android:fillColor="#10B981" />
+    <!-- arc end dot -->
+    <path
+        android:pathData="M76.8,73.4 a5.1,5.1 0 1,0 10.2,0 a5.1,5.1 0 1,0 -10.2,0"
+        android:fillColor="#34D399" />
+    <!-- ledger columns -->
+    <path
+        android:pathData="M42,64.9 L42,71.4"
+        android:strokeColor="#D9FFFFFF"
+        android:strokeWidth="8.86"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M54,56.7 L54,71.1"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="8.86"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M66,46.2 L66,71.1"
+        android:strokeColor="#34D399"
+        android:strokeWidth="8.86"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <!-- ledger baseline -->
+    <path
+        android:pathData="M34.2,80.6 L73.9,80.6"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.6"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+</vector>

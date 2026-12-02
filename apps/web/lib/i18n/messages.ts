@@ -519,6 +519,8 @@ export const englishMessages = {
   "sync.synced": "Sync completed",
   "sync.signOut": "Sign out",
   "sync.goToSignIn": "Go to sign in",
+  "pwa.offlineNotice": "You are offline. Records keep saving on this device and will sync when you are back online.",
+  "pwa.backOnlineNotice": "Back online. Syncing your records…",
 } as const
 
 export type TranslationKey = keyof typeof englishMessages
@@ -1046,6 +1048,8 @@ const banglaMessages = {
   "sync.synced": "সিঙ্ক সম্পন্ন হয়েছে",
   "sync.signOut": "সাইন আউট",
   "sync.goToSignIn": "সাইন ইনে যান",
+  "pwa.offlineNotice": "আপনি অফলাইনে আছেন। হিসাব এই ডিভাইসেই সেভ হতে থাকবে — অনলাইনে এলে সিঙ্ক হয়ে যাবে।",
+  "pwa.backOnlineNotice": "আবার অনলাইনে এসেছেন। আপনার হিসাব সিঙ্ক হচ্ছে…",
 } satisfies Record<TranslationKey, string>
 
 export const messages: Record<Locale, Record<TranslationKey, string>> = {

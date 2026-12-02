@@ -70,6 +70,48 @@ browser: sign in on another device and the same records appear. Per-module
 JSON backup/restore remains available on each module page as an extra
 safety net.
 
+## Android app (personal use — no Play Store)
+
+HISAB360 is a **personal app for the owner only**. It is not published
+to the Play Store; use one of these two ways to put it on a phone:
+
+> The launcher icon and native splash are vector drawables
+> (`apps/web/android/.../res/drawable/ic_launcher_foreground.xml`), so
+> the Android project needs no PNG assets. The web PNG icons in
+> `apps/web/public/icons/` are generated from the SVG mark with
+> `python3 apps/web/scripts/generate-icons.py` (needs Pillow).
+
+### Option 1 — Install the PWA (easiest)
+
+1. Open the live site in Chrome on the Android phone.
+2. Menu → **Install app** (or "Add to Home screen").
+3. The HISAB360 icon appears on the home screen and the app opens
+   full-screen with the animated splash, just like a native app.
+
+### Option 2 — APK from GitHub Actions
+
+1. On GitHub, open **Actions → Android APK (debug) → Run workflow**
+   (it also runs automatically when `apps/web/android/**` changes on
+   `main`).
+2. When the run finishes, download the **HISAB360-debug-apk** artifact.
+3. Copy `app-debug.apk` to the phone and install it (allow "install
+   from unknown sources" for your file manager when Android asks).
+   The project lives in `apps/web/android` (Capacitor, app id
+   `com.sabbir.hisab360`) and loads the live web app, so login and
+   cloud sync work exactly as on the website.
+
+### Offline behaviour
+
+- A service worker (`apps/web/public/sw.js`) caches the app shell and
+  every visited page, so the app opens and previously used screens
+  work with no connection; a branded offline page appears for
+  anything not cached yet.
+- Records are LocalStorage-first: data entry works fully offline and
+  saves on the device. A banner tells you when you are offline, and
+  when the connection returns the app syncs to the cloud immediately.
+- `/api/auth` is never cached; `/api/data` is network-only by design —
+  LocalStorage is the single offline copy of the records.
+
 ## Development
 
 ```bash

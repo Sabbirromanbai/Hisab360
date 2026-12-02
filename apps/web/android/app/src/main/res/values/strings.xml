@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">HISAB360</string>
+    <string name="title_activity_main">HISAB360</string>
+    <string name="package_name">com.sabbir.hisab360</string>
+    <string name="custom_url_scheme">com.sabbir.hisab360</string>
+</resources>
