@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>HISAB360 — Offline</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100svh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: #0b1321;
+        color: #edf3ff;
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+        text-align: center;
+      }
+      .card { max-width: 420px; }
+      img { width: 88px; height: 88px; }
+      h1 { font-size: 22px; margin: 20px 0 8px; letter-spacing: 0.02em; }
+      h1 span { color: #34d399; }
+      p { font-size: 14px; line-height: 1.65; color: #b8c6dc; margin: 0 0 10px; }
+      .bn { color: #8fa3c0; }
+      button {
+        margin-top: 14px;
+        border: 0;
+        border-radius: 12px;
+        background: #059669;
+        color: #fff;
+        font-size: 14px;
+        font-weight: 700;
+        padding: 12px 22px;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <img src="/icons/icon-192.png" alt="HISAB360" />
+      <h1>HISAB<span>360</span></h1>
+      <p>
+        You are offline. Your records are saved on this device and will
+        sync to your account when you are back online.
+      </p>
+      <p class="bn">
+        আপনি এখন অফলাইনে আছেন। আপনার হিসাব এই ডিভাইসেই সেভ থাকবে — আবার
+        অনলাইনে এলে নিজে নিজেই সিঙ্ক হয়ে যাবে।
+      </p>
+      <button type="button" onclick="window.location.reload()">
+        Try again / আবার চেষ্টা করুন
+      </button>
+    </main>
+  </body>
+</html>

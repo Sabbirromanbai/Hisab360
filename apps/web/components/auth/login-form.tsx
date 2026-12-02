@@ -9,7 +9,6 @@ import {
   Mail,
   ShieldCheck,
   UserRound,
-  Wallet,
 } from "lucide-react"
 import LanguageSwitcher from "@/components/language-switcher"
 import ThemeToggle from "@/components/theme-toggle"
@@ -145,9 +144,13 @@ export default function LoginForm() {
     <div className="min-h-svh bg-[#f1f5fb] text-[#172338] dark:bg-[#0b1321] dark:text-[#edf3ff]">
       <header className="mx-auto flex w-full max-w-[1100px] items-center justify-between px-4 pt-5 sm:px-7">
         <div className="flex items-center gap-3">
-          <div className="flex size-10 items-center justify-center rounded-[15px] bg-emerald-600 text-white shadow-sm shadow-emerald-900/15">
-            <Wallet aria-hidden="true" className="size-5" />
-          </div>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/icons/icon-192.png"
+            alt=""
+            aria-hidden="true"
+            className="size-10 rounded-[15px] shadow-sm shadow-emerald-900/15"
+          />
           <div>
             <p className="text-[16px] leading-5 font-bold tracking-[-0.04em] text-[#172338] dark:text-white">
               HISAB<span className="text-emerald-600 dark:text-emerald-300">360</span>
