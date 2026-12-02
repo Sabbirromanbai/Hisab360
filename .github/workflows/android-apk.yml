@@ -33,6 +33,18 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
           "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies and sync Capacitor
+        working-directory: ${{ github.workspace }}
+        run: |
+          npm ci
+          cd apps/web
+          npx cap sync android
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
