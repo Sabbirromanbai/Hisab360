@@ -1,0 +1,186 @@
+"use client"
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
+import {
+  getSessionUser,
+  noteLocalChange,
+  pushModule,
+  readLocalHash,
+  syncAllModules,
+} from "@/lib/sync/engine"
+import {
+  loadLastSyncedAt,
+  SYNC_MODULES,
+  type SyncModule,
+} from "@/lib/sync/meta"
+
+export type SyncContextValue = {
+  /** True once the initial session check has finished. */
+  ready: boolean
+  userEmail: string | null
+  lastSyncedAt: string | null
+  syncing: boolean
+  syncNow: () => Promise<void>
+  refreshSession: () => Promise<void>
+}
+
+const SyncContext = createContext<SyncContextValue>({
+  ready: false,
+  userEmail: null,
+  lastSyncedAt: null,
+  syncing: false,
+  syncNow: async () => {},
+  refreshSession: async () => {},
+})
+
+export function useSync(): SyncContextValue {
+  return useContext(SyncContext)
+}
+
+const PUSH_DEBOUNCE_MS = 1200
+const LOCAL_WATCH_INTERVAL_MS = 2000
+
+export default function SyncProvider({ children }: { children: ReactNode }) {
+  const [ready, setReady] = useState(false)
+  const [userEmail, setUserEmail] = useState<string | null>(null)
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null)
+  const [syncing, setSyncing] = useState(false)
+  const userRef = useRef<{ id: string; email: string } | null>(null)
+  const timersRef = useRef<Map<SyncModule, ReturnType<typeof setTimeout>>>(
+    new Map(),
+  )
+  const observedHashesRef = useRef<Map<SyncModule, string | null>>(new Map())
+
+  const snapshotLocalHashes = useCallback(() => {
+    for (const module of SYNC_MODULES) {
+      observedHashesRef.current.set(
+        module,
+        readLocalHash(window.localStorage, module),
+      )
+    }
+  }, [])
+
+  const runSyncAll = useCallback(async () => {
+    if (!userRef.current) return
+    setSyncing(true)
+    try {
+      const results = await syncAllModules(window.localStorage)
+      setLastSyncedAt(loadLastSyncedAt(window.localStorage))
+      snapshotLocalHashes()
+      // If any module was pulled, the workspaces may already hold the
+      // older local copy in React state. Reload once so every screen
+      // shows the server copy; the next sync then decides "none", so
+      // this cannot loop.
+      if (Object.values(results).includes("pull")) {
+        window.location.reload()
+      }
+    } catch {
+      // Offline or server unavailable: local data keeps working.
+    } finally {
+      setSyncing(false)
+    }
+  }, [snapshotLocalHashes])
+
+  const refreshSession = useCallback(async () => {
+    const user = await getSessionUser()
+    userRef.current = user
+    setUserEmail(user?.email ?? null)
+    if (user) {
+      await runSyncAll()
+    }
+  }, [runSyncAll])
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      const user = await getSessionUser()
+      if (cancelled) return
+      userRef.current = user
+      setUserEmail(user?.email ?? null)
+      setLastSyncedAt(loadLastSyncedAt(window.localStorage))
+      snapshotLocalHashes()
+      setReady(true)
+      if (user) {
+        await runSyncAll()
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [runSyncAll, snapshotLocalHashes])
+
+  // Watch for local saves. The provider polls each module's content hash
+  // (cheap for these data sizes), so saves made through any path —
+  // workspace forms, backup restores, another tab — are noticed without
+  // the module storage code needing sync hooks. A noticed change bumps
+  // the module timestamp and schedules a debounced push.
+  useEffect(() => {
+    function schedulePush(module: SyncModule) {
+      const existing = timersRef.current.get(module)
+      if (existing) clearTimeout(existing)
+      timersRef.current.set(
+        module,
+        setTimeout(() => {
+          timersRef.current.delete(module)
+          void pushModule(window.localStorage, module)
+            .then(() => {
+              observedHashesRef.current.set(
+                module,
+                readLocalHash(window.localStorage, module),
+              )
+              setLastSyncedAt(loadLastSyncedAt(window.localStorage))
+            })
+            .catch(() => {
+              // Will be reconciled again on the next sync.
+            })
+        }, PUSH_DEBOUNCE_MS),
+      )
+    }
+
+    const interval = setInterval(() => {
+      if (!userRef.current) return
+      for (const module of SYNC_MODULES) {
+        const current = readLocalHash(window.localStorage, module)
+        if (current === null) continue
+        const observed = observedHashesRef.current.get(module)
+        if (observed !== undefined && observed !== current) {
+          observedHashesRef.current.set(module, current)
+          noteLocalChange(window.localStorage, module)
+          schedulePush(module)
+        }
+      }
+    }, LOCAL_WATCH_INTERVAL_MS)
+    return () => {
+      clearInterval(interval)
+      for (const timer of timersRef.current.values()) clearTimeout(timer)
+      timersRef.current.clear()
+    }
+  }, [])
+
+  const syncNow = useCallback(async () => {
+    await runSyncAll()
+  }, [runSyncAll])
+
+  return (
+    <SyncContext.Provider
+      value={{
+        ready,
+        userEmail,
+        lastSyncedAt,
+        syncing,
+        syncNow,
+        refreshSession,
+      }}
+    >
+      {children}
+    </SyncContext.Provider>
+  )
+}
