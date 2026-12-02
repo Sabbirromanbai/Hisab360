@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { CalendarDays, Languages, Moon, Sun, Wallet } from "lucide-react"
+import { CalendarDays, Languages, Moon, Sun, UserRound, Wallet } from "lucide-react"
 import { useTheme } from "next-themes"
 import CurrentDate from "@/components/current-date"
 import LanguageSwitcher from "@/components/language-switcher"
@@ -10,6 +10,11 @@ import ThemeToggle from "@/components/theme-toggle"
 import { useLanguage } from "@/components/language-provider"
 import { useToast } from "@/components/toast-provider"
 import { translate } from "@/lib/i18n/messages"
+import {
+  DISPLAY_NAME_MAX_LENGTH,
+  loadDisplayName,
+  saveDisplayName,
+} from "@/lib/settings/display-name"
 
 const surface = {
   page: "bg-[#f1f5fb] text-[#172338] dark:bg-[#0b1321] dark:text-[#edf3ff]",
@@ -22,10 +27,21 @@ export default function SettingsWorkspace() {
   const { resolvedTheme, setTheme } = useTheme()
   const toast = useToast()
   const [themeMounted, setThemeMounted] = useState(false)
+  const [displayName, setDisplayName] = useState("")
 
   useEffect(() => {
     setThemeMounted(true)
+    setDisplayName(loadDisplayName(window.localStorage))
   }, [])
+
+  function saveDisplayNameSetting() {
+    try {
+      setDisplayName(saveDisplayName(window.localStorage, displayName))
+      toast.success(t("toast.settingsSaved"))
+    } catch {
+      toast.error(t("toast.storageWriteFailed"))
+    }
+  }
 
   const currentTheme = themeMounted ? resolvedTheme : "dark"
 
@@ -126,6 +142,30 @@ export default function SettingsWorkspace() {
                   <Sun className="size-4" /> {t("settings.lightTheme")}
                 </button>
               </div>
+            </section>
+
+            <section className={`${surface.panel} p-5`}>
+              <div className="flex items-center gap-3">
+                <div className="flex size-10 items-center justify-center rounded-[14px] bg-emerald-100 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300"><UserRound className="size-5" /></div>
+                <div>
+                  <h2 className="text-[15px] font-semibold text-[#1b2a40] dark:text-[#f1f5ff]">{t("settings.profile")}</h2>
+                  <p className="mt-1 text-xs text-[#718098] dark:text-[#a7b3c8]">{t("settings.displayNameDescription")}</p>
+                </div>
+              </div>
+              <label className="mt-5 block">
+                <span className="mb-1.5 block text-xs font-medium text-[#51627a] dark:text-[#a7b3c8]">{t("settings.displayName")}</span>
+                <input
+                  type="text"
+                  value={displayName}
+                  maxLength={DISPLAY_NAME_MAX_LENGTH}
+                  onChange={(event) => setDisplayName(event.target.value)}
+                  placeholder={t("settings.displayNamePlaceholder")}
+                  className="h-12 w-full rounded-xl border border-[#dce4ef] bg-white px-3 text-sm text-[#203049] outline-none transition-colors placeholder:text-[#94a1b5] focus-visible:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500/20 dark:border-[#33425b] dark:bg-[#101a2b] dark:text-white dark:placeholder:text-[#8492a8] dark:focus-visible:border-emerald-400"
+                />
+              </label>
+              <button type="button" onClick={saveDisplayNameSetting} className="mt-3 flex min-h-12 w-full items-center justify-center rounded-xl bg-emerald-600 px-3 text-sm font-bold text-white transition-colors hover:bg-emerald-700">
+                {t("settings.saveDisplayName")}
+              </button>
             </section>
           </div>
         </div>

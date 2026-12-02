@@ -29,6 +29,29 @@ test("manual dismiss removes exactly the selected toast", () => {
   assert.deepEqual(getToastSnapshot().map((item) => item.id), [second])
 })
 
+test("identical toasts in quick succession do not stack duplicates", () => {
+  clearToasts()
+  const first = pushToast("success", "Settings changed successfully")
+  const second = pushToast("success", "Settings changed successfully")
+  assert.equal(second, first)
+  assert.equal(getToastSnapshot().length, 1)
+
+  // A different message is not deduped.
+  pushToast("success", "Saved")
+  assert.equal(getToastSnapshot().length, 2)
+
+  // After the visible toast is dismissed, the same message can show again.
+  dismissToast(first)
+  const third = pushToast("success", "Settings changed successfully")
+  assert.notEqual(third, first)
+  assert.equal(
+    getToastSnapshot().filter(
+      (item) => item.title === "Settings changed successfully",
+    ).length,
+    1,
+  )
+})
+
 test("toast store notifies subscribers and clears", () => {
   clearToasts()
   let calls = 0
