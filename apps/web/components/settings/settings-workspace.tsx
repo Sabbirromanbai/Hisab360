@@ -91,7 +91,7 @@ export default function SettingsWorkspace() {
 
   return (
     <div className={`min-h-svh ${surface.page}`}>
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[#e0e7f1] bg-[#f7f9fd] px-5 py-7 dark:border-[#28364d] dark:bg-[#101a2b] lg:flex">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[#e0e7f1] bg-[#f7f9fd] px-5 py-7 dark:border-[#28364d] dark:bg-[#101a2b] xl:flex">
         <div className="flex items-center gap-3">
           <div className="flex size-10 items-center justify-center rounded-[15px] bg-emerald-600 text-white">
             <Wallet aria-hidden="true" className="size-5" />
@@ -109,14 +109,14 @@ export default function SettingsWorkspace() {
         </div>
       </aside>
 
-      <main className="min-h-svh pb-32 lg:ml-64 lg:pb-12">
+      <main className="min-h-svh pb-32 xl:ml-64 xl:pb-12">
         <div className="mx-auto w-full max-w-[1320px] px-4 pb-8 pt-4 sm:px-7 sm:pt-6 lg:px-10 lg:pt-8">
           <header className="mb-6 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 lg:hidden">
+            <div className="flex items-center gap-3 xl:hidden">
               <div className="flex size-10 items-center justify-center rounded-[15px] bg-emerald-600 text-white"><Wallet className="size-5" /></div>
               <p className="text-sm font-bold text-[#172338] dark:text-white">HISAB360</p>
             </div>
-            <div className="hidden lg:block">
+            <div className="hidden xl:block">
               <p className="text-[10px] font-bold tracking-[0.14em] text-[#8492a7] uppercase dark:text-[#8f9db3]">{t("common.workspace")}</p>
               <h1 className="mt-1 text-xl font-bold tracking-[-0.035em] text-[#1b2a40] dark:text-white">{t("settings.title")}</h1>
             </div>
@@ -291,7 +291,7 @@ export default function SettingsWorkspace() {
         </div>
       </main>
 
-      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#dfe6f0] bg-[#f7f9fd]/95 px-2 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-22px_rgba(15,35,67,0.6)] backdrop-blur dark:border-[#28364d] dark:bg-[#101a2b]/95 lg:hidden">
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#dfe6f0] bg-[#f7f9fd]/95 px-2 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-22px_rgba(15,35,67,0.6)] backdrop-blur dark:border-[#28364d] dark:bg-[#101a2b]/95 xl:hidden">
         <PrimaryNavigation active="Settings" mobile />
       </div>
     </div>

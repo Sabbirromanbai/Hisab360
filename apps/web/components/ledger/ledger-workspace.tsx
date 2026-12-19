@@ -496,7 +496,7 @@ export default function LedgerWorkspace() {
 
   return (
     <div className={`min-h-svh ${colors.page}`}>
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[#e0e7f1] bg-[#f7f9fd] px-5 py-7 dark:border-[#28364d] dark:bg-[#101a2b] lg:flex">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[#e0e7f1] bg-[#f7f9fd] px-5 py-7 dark:border-[#28364d] dark:bg-[#101a2b] xl:flex">
         <Brand />
         <p className="mb-3 mt-10 px-3 text-[10px] font-semibold tracking-[0.14em] text-[#8b98ac] uppercase dark:text-[#8593aa]">
           {t("common.workspace")}
@@ -508,11 +508,11 @@ export default function LedgerWorkspace() {
         </div>
       </aside>
 
-      <main className="min-h-svh pb-32 lg:ml-64 lg:pb-12">
+      <main className="min-h-svh pb-32 xl:ml-64 xl:pb-12">
         <div className="mx-auto w-full max-w-[1320px] px-4 pb-8 pt-4 sm:px-7 sm:pt-6 lg:px-10 lg:pt-8">
           <header className="mb-6 flex items-center justify-between gap-3">
-            <div className="lg:hidden"><Brand /></div>
-            <div className="hidden lg:block">
+            <div className="xl:hidden"><Brand /></div>
+            <div className="hidden xl:block">
               <p className="text-[10px] font-bold tracking-[0.14em] text-[#8492a7] uppercase dark:text-[#8f9db3]">{t("ledger.workspace")}</p>
               <h1 className="mt-1 text-xl font-bold tracking-[-0.035em] text-[#1b2a40] dark:text-white">{t("ledger.title")}</h1>
             </div>
@@ -637,7 +637,7 @@ export default function LedgerWorkspace() {
               </div>
             ) : (
               <>
-                <ul className="mt-4 grid gap-2.5 md:hidden">
+                <ul className="mt-4 grid gap-2.5 lg:hidden">
                   {visibleEntries.map((entry) => (
                     <li key={entry.id} className="rounded-2xl border border-[#e1e8f2] p-4 dark:border-[#293850]">
                       <div className="flex items-start justify-between gap-3">
@@ -662,7 +662,7 @@ export default function LedgerWorkspace() {
                   ))}
                 </ul>
 
-                <div className="mt-4 hidden overflow-x-auto md:block">
+                <div className="mt-4 hidden overflow-x-auto lg:block">
                   <table className="w-full border-collapse text-left">
                     <thead>
                       <tr className="border-b border-[#e7edf4] text-[11px] text-[#718098] dark:border-[#293850] dark:text-[#a7b3c8]">
@@ -751,7 +751,7 @@ export default function LedgerWorkspace() {
         </div>
       </main>
 
-      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#dfe6f0] bg-[#f7f9fd]/95 px-2 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-22px_rgba(15,35,67,0.6)] backdrop-blur dark:border-[#28364d] dark:bg-[#101a2b]/95 lg:hidden">
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#dfe6f0] bg-[#f7f9fd]/95 px-2 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-22px_rgba(15,35,67,0.6)] backdrop-blur dark:border-[#28364d] dark:bg-[#101a2b]/95 xl:hidden">
         <PrimaryNavigation active="Ledger" mobile />
       </div>
 

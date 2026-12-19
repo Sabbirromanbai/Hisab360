@@ -171,7 +171,7 @@ export default function AiAssistant() {
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
-        className="fixed right-4 bottom-24 z-50 flex items-center gap-2 rounded-full bg-emerald-600 px-5 py-3.5 text-base font-bold text-white shadow-lg shadow-emerald-900/30 transition hover:bg-emerald-500 lg:right-6 lg:bottom-6"
+        className="fixed right-4 bottom-24 z-50 flex items-center gap-2 rounded-full bg-emerald-600 px-5 py-3.5 text-base font-bold text-white shadow-lg shadow-emerald-900/30 transition hover:bg-emerald-500 xl:right-6 xl:bottom-6"
         aria-label="AI-কে জিজ্ঞেস করুন"
       >
         <Bot className="size-6" aria-hidden="true" />
@@ -181,7 +181,7 @@ export default function AiAssistant() {
       {open ? (
         <section
           aria-label="AI হিসাব সহকারী"
-          className="fixed inset-x-3 bottom-40 z-50 flex max-h-[70dvh] flex-col overflow-hidden rounded-3xl border border-[#dfe6f0] bg-white shadow-2xl dark:border-[#28364d] dark:bg-[#101a2b] sm:left-auto sm:right-4 sm:w-[26rem] lg:bottom-24"
+          className="fixed inset-x-3 bottom-40 z-50 flex max-h-[70dvh] flex-col overflow-hidden rounded-3xl border border-[#dfe6f0] bg-white shadow-2xl dark:border-[#28364d] dark:bg-[#101a2b] sm:left-auto sm:right-4 sm:w-[26rem] xl:bottom-24"
         >
           <header className="flex items-center justify-between bg-emerald-600 px-4 py-3 text-white">
             <div>

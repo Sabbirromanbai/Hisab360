@@ -278,7 +278,7 @@ function Sidebar() {
   const { t } = useLanguage()
 
   return (
-    <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[#e0e7f1] bg-[#f7f9fd] px-5 py-7 lg:flex dark:border-[#28364d] dark:bg-[#101a2b]">
+    <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[#e0e7f1] bg-[#f7f9fd] px-5 py-7 xl:flex dark:border-[#28364d] dark:bg-[#101a2b]">
       <Brand />
       <p className="mt-10 mb-3 px-3 text-[10px] font-semibold tracking-[0.14em] text-[#8b98ac] uppercase dark:text-[#8593aa]">
         {t("common.workspace")}
@@ -1426,7 +1426,7 @@ function MonthlyCollections({
       title={t("shamiti.monthly.title")}
       detail={t("shamiti.monthly.detail")}
     >
-      <div className="grid grid-cols-2 gap-2.5 sm:hidden">
+      <div className="grid grid-cols-2 gap-2.5 lg:hidden">
         {MONTHS.map((month, monthIndex) => {
           const monthly = summary.months[monthIndex]
           return (
@@ -1457,7 +1457,7 @@ function MonthlyCollections({
         })}
       </div>
 
-      <div className="hidden overflow-x-auto sm:block">
+      <div className="hidden overflow-x-auto lg:block">
         <table className="w-full min-w-[560px] text-left text-xs">
           <thead>
             <tr className="border-b border-[#e7edf5] text-[10px] font-bold tracking-wide text-[#74839a] uppercase dark:border-[#2d3b53] dark:text-[#9eabc0]">
@@ -1539,7 +1539,7 @@ function MonthlyBankMobile({
   const recon = reconcileBankCash(data)
 
   return (
-    <div className="space-y-2 sm:hidden">
+    <div className="space-y-2 lg:hidden">
       {MONTHS.map((month, monthIndex) => {
         const bank = data.bankMonths[monthIndex]
         const cash = data.cashDeposits[monthIndex] ?? null
@@ -1800,7 +1800,7 @@ function BankAndCash({
 
       <MonthlyBankMobile data={data} canEdit={canEdit} onEdit={onEdit} />
 
-      <div className="hidden overflow-x-auto sm:block">
+      <div className="hidden overflow-x-auto lg:block">
         <table className="w-full min-w-[860px] text-left text-xs">
           <thead>
             <tr className="border-b border-[#e7edf5] text-[10px] font-bold tracking-wide text-[#74839a] uppercase dark:border-[#2d3b53] dark:text-[#9eabc0]">
@@ -1886,7 +1886,7 @@ function BankAndCash({
           <ChevronDown aria-hidden="true" className="size-4 text-slate-400" />
         </summary>
         <div className="border-t border-[#e4eaf2] p-3 dark:border-[#33425b]">
-          <div className="grid gap-2 sm:hidden">
+          <div className="grid gap-2 lg:hidden">
             {data.bankLedgerRows.map((row) => (
               <article
                 key={row.sourceRow}
@@ -1909,7 +1909,7 @@ function BankAndCash({
               </article>
             ))}
           </div>
-          <div className="hidden overflow-x-auto sm:block">
+          <div className="hidden overflow-x-auto lg:block">
             <table className="w-full min-w-[700px] text-left text-[11px]">
               <thead>
                 <tr className="border-b border-[#e7edf5] text-[9px] font-bold tracking-wide text-[#74839a] uppercase dark:border-[#2d3b53] dark:text-[#9eabc0]">
@@ -2585,13 +2585,13 @@ export default function ShamitiWorkspace({
   return (
     <div className={`min-h-svh ${colors.page}`}>
       <Sidebar />
-      <main className="min-h-svh pb-32 lg:ml-64 lg:pb-12">
+      <main className="min-h-svh pb-32 xl:ml-64 xl:pb-12">
         <div className="mx-auto w-full max-w-[1320px] overflow-x-clip px-4 pt-4 pb-8 sm:px-7 sm:pt-6 lg:px-10 lg:pt-8">
           <header className="mb-6 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 lg:hidden">
+            <div className="flex items-center gap-3 xl:hidden">
               <Brand />
             </div>
-            <div className="hidden lg:block">
+            <div className="hidden xl:block">
               <p className="text-[10px] font-bold tracking-[0.14em] text-[#8492a7] uppercase dark:text-[#8f9db3]">
                 {t("shamiti.status.workspace")}
               </p>
@@ -3117,7 +3117,7 @@ export default function ShamitiWorkspace({
         </div>
       </main>
 
-      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#dfe6f0] bg-[#f7f9fd]/95 px-2 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-22px_rgba(15,35,67,0.6)] backdrop-blur lg:hidden dark:border-[#28364d] dark:bg-[#101a2b]/95">
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#dfe6f0] bg-[#f7f9fd]/95 px-2 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-22px_rgba(15,35,67,0.6)] backdrop-blur xl:hidden dark:border-[#28364d] dark:bg-[#101a2b]/95">
         <PrimaryNavigation active="Shamiti" mobile />
       </div>
 

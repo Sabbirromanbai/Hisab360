@@ -2297,8 +2297,8 @@ export default function TradingWorkspace() {
   }
 
   return (
-    <div className="min-h-svh overflow-x-clip bg-[#f1f5fb] text-[#172338] dark:bg-[#0b1321] dark:text-[#edf3ff] lg:pl-64">
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[#e0e7f1] bg-[#f7f9fd] px-5 py-7 dark:border-[#28364d] dark:bg-[#101a2b] lg:flex">
+    <div className="min-h-svh overflow-x-clip bg-[#f1f5fb] text-[#172338] dark:bg-[#0b1321] dark:text-[#edf3ff] xl:pl-64">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[#e0e7f1] bg-[#f7f9fd] px-5 py-7 dark:border-[#28364d] dark:bg-[#101a2b] xl:flex">
         <div className="flex items-center gap-3">
           <div className="flex size-10 items-center justify-center rounded-[14px] bg-[#155d43] text-white">
             <Wallet aria-hidden="true" className="size-5" />
@@ -2321,7 +2321,7 @@ export default function TradingWorkspace() {
 
       <div className="min-w-0">
         <header className="mx-auto flex min-h-[76px] max-w-[1320px] items-center justify-between gap-2 px-4 pt-4 sm:gap-4 sm:px-7 lg:px-10 lg:pt-8">
-          <div className="flex min-w-0 items-center gap-3 lg:hidden">
+          <div className="flex min-w-0 items-center gap-3 xl:hidden">
             <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#155d43] text-white">
               <Wallet aria-hidden="true" className="size-4" />
             </div>
@@ -2503,7 +2503,7 @@ export default function TradingWorkspace() {
         </main>
       </div>
 
-      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#dfe6f0] bg-[#f7f9fd]/95 px-2 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-22px_rgba(15,35,67,0.6)] backdrop-blur dark:border-[#28364d] dark:bg-[#101a2b]/95 lg:hidden">
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#dfe6f0] bg-[#f7f9fd]/95 px-2 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-22px_rgba(15,35,67,0.6)] backdrop-blur dark:border-[#28364d] dark:bg-[#101a2b]/95 xl:hidden">
         <PrimaryNavigation active="Trading" mobile />
       </div>
     </div>

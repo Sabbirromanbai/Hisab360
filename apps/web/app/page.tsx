@@ -79,7 +79,7 @@ function Brand() {
 function Sidebar() {
   const { t } = useLanguage()
   return (
-    <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[#e0e7f1] bg-[#f7f9fd] px-5 py-7 dark:border-[#28364d] dark:bg-[#101a2b] lg:flex">
+    <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[#e0e7f1] bg-[#f7f9fd] px-5 py-7 dark:border-[#28364d] dark:bg-[#101a2b] xl:flex">
       <Brand />
       <p className="mb-3 mt-10 px-3 text-[10px] font-semibold tracking-[0.14em] text-[#8b98ac] uppercase dark:text-[#8593aa]">
         {t("common.workspace")}
@@ -206,40 +206,74 @@ function MonthlyShamitiChart({ values }: { values: number[] }) {
   const { t, locale } = useLanguage()
   const max = Math.max(1, ...values)
   const hasData = values.some((value) => value > 0)
+  const total = values.reduce((sum, value) => sum + value, 0)
+  const bestIndex = values.indexOf(Math.max(...values))
 
   return (
     <section className="overflow-hidden rounded-[24px] border border-[#e1e8f2] bg-white shadow-[0_12px_30px_-24px_rgba(27,45,75,0.5)] dark:border-[#28364d] dark:bg-[#141f32] lg:col-span-12">
-      <div className="flex items-end justify-between gap-3 px-5 py-5 sm:px-6">
-        <div>
-          <h2 className="text-[15px] font-semibold text-[#1b2a40] dark:text-[#f1f5ff]">
-            {t("dashboard.monthlyShamiti")}
-          </h2>
-          <p className="mt-1 text-xs text-[#718098] dark:text-[#a7b3c8]">
-            {t("dashboard.monthlyShamitiDescription")}
-          </p>
-        </div>
-        <p className="hidden text-xs font-semibold text-emerald-700 dark:text-emerald-300 sm:block">
-          Jan–Dec
+      <div className="px-5 py-5 sm:px-6">
+        <h2 className="text-lg font-bold text-[#1b2a40] dark:text-[#f1f5ff]">
+          {t("dashboard.monthlyShamiti")}
+        </h2>
+        <p className="mt-1 text-sm text-[#718098] dark:text-[#a7b3c8]">
+          {t("dashboard.monthlyShamitiDescription")}
         </p>
+        {hasData ? (
+          <>
+            <div className="mt-4 grid grid-cols-2 gap-2.5">
+              <div className="min-w-0 rounded-2xl bg-emerald-50 p-3.5 dark:bg-emerald-400/10">
+                <p className="text-xs font-bold text-emerald-800 dark:text-emerald-200">
+                  {t("dashboard.monthlyTotal")}
+                </p>
+                <p className="mt-1 text-xl font-bold break-words text-emerald-900 tabular-nums dark:text-emerald-100">
+                  {formatOverviewMoney(total, locale)}
+                </p>
+              </div>
+              <div className="min-w-0 rounded-2xl bg-slate-50 p-3.5 dark:bg-white/[0.04]">
+                <p className="text-xs font-bold text-[#5d6e87] dark:text-[#b5c1d4]">
+                  {t("dashboard.bestMonth")}
+                </p>
+                <p className="mt-1 text-xl font-bold break-words text-[#1b2a40] dark:text-white">
+                  {t(monthMessageKeys[bestIndex] ?? "common.month.january")}
+                </p>
+                <p className="text-sm font-semibold text-emerald-700 tabular-nums dark:text-emerald-300">
+                  {formatOverviewMoney(values[bestIndex] ?? 0, locale)}
+                </p>
+              </div>
+            </div>
+            <p className="mt-3 flex items-center gap-2 text-sm font-semibold text-[#42536c] dark:text-[#d4deed]">
+              <span aria-hidden="true" className="h-3.5 w-8 shrink-0 rounded bg-[linear-gradient(90deg,#34d399,#15836a)]" />
+              {t("dashboard.barLegend")}
+            </p>
+          </>
+        ) : null}
       </div>
 
       {hasData ? (
-        <div className="grid grid-cols-12 items-end gap-1 px-3 pb-5 sm:gap-2 sm:px-6">
+        <ul className="grid gap-x-8 gap-y-3 px-5 pb-6 sm:grid-cols-2 sm:px-6">
           {values.map((value, index) => (
-            <div key={monthMessageKeys[index]} className="flex min-w-0 flex-col items-center gap-2">
-              <div className="flex h-32 w-full items-end justify-center rounded-t-lg bg-slate-50 dark:bg-white/[0.025]">
+            <li key={monthMessageKeys[index]} className="min-w-0">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="text-base font-bold text-[#263750] dark:text-[#e6eefc]">
+                  {t(monthMessageKeys[index] ?? "common.month.january")}
+                </span>
+                <span className="text-base font-bold whitespace-nowrap text-emerald-800 tabular-nums dark:text-emerald-200">
+                  {formatOverviewMoney(value, locale)}
+                </span>
+              </div>
+              <div
+                className="mt-1.5 h-4 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-white/[0.06]"
+                role="img"
+                aria-label={`${t(monthMessageKeys[index] ?? "common.month.january")}: ${formatOverviewMoney(value, locale)}`}
+              >
                 <div
-                  className="w-full max-w-7 rounded-t-md bg-[linear-gradient(180deg,#34d399,#15836a)] transition-[height]"
-                  style={{ height: `${Math.max(value > 0 ? 8 : 2, Math.round((value / max) * 100))}%` }}
-                  title={`${t(monthMessageKeys[index] ?? "common.month.january")}: ${formatOverviewMoney(value, locale)}`}
+                  className="h-full rounded-full bg-[linear-gradient(90deg,#34d399,#15836a)] transition-[width]"
+                  style={{ width: `${value > 0 ? Math.max(4, Math.round((value / max) * 100)) : 0}%` }}
                 />
               </div>
-              <span className="truncate text-[8px] font-semibold text-[#718098] sm:text-[9px] dark:text-[#a7b3c8]">
-                {t(monthMessageKeys[index] ?? "common.month.january").slice(0, 3)}
-              </span>
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
       ) : (
         <div className="mx-5 mb-5 flex min-h-36 flex-col items-center justify-center rounded-2xl border border-dashed border-[#dfe6f0] text-center dark:border-[#293850]">
           <CalendarDays aria-hidden="true" className="size-6 text-[#94a3b8]" />
@@ -363,13 +397,13 @@ export default function Page() {
   ]
 
   return (
-    <div className="min-h-svh bg-[#f1f5fb] text-[#172338] dark:bg-[#0b1321] dark:text-[#edf3ff] lg:pl-64">
+    <div className="min-h-svh bg-[#f1f5fb] text-[#172338] dark:bg-[#0b1321] dark:text-[#edf3ff] xl:pl-64">
       <Sidebar />
-      <main className="min-h-svh pb-32 lg:ml-0 lg:pb-12">
+      <main className="min-h-svh pb-32 xl:pb-12">
         <div className="mx-auto w-full max-w-[1320px] px-4 pb-8 pt-4 sm:px-7 sm:pt-6 lg:px-10 lg:pt-8">
           <header className="mb-6 flex items-center justify-between gap-3">
-            <div className="lg:hidden"><Brand /></div>
-            <div className="hidden lg:block">
+            <div className="xl:hidden"><Brand /></div>
+            <div className="hidden xl:block">
               <p className="text-[10px] font-bold tracking-[0.14em] text-[#8492a7] uppercase dark:text-[#8f9db3]">{t("dashboard.overview")}</p>
               <h1 className="mt-1 text-xl font-bold tracking-[-0.035em] text-[#1b2a40] dark:text-white">HISAB360</h1>
             </div>
@@ -475,7 +509,7 @@ export default function Page() {
         </div>
       </main>
 
-      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#dfe6f0] bg-[#f7f9fd]/95 px-2 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-22px_rgba(15,35,67,0.6)] backdrop-blur dark:border-[#28364d] dark:bg-[#101a2b]/95 lg:hidden">
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#dfe6f0] bg-[#f7f9fd]/95 px-2 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-22px_rgba(15,35,67,0.6)] backdrop-blur dark:border-[#28364d] dark:bg-[#101a2b]/95 xl:hidden">
         <PrimaryNavigation active="Home" mobile />
       </div>
     </div>
