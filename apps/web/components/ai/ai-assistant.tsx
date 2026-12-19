@@ -5,9 +5,11 @@ import { usePathname } from "next/navigation"
 import { Bot, Send, X } from "lucide-react"
 import {
   AI_EXAMPLE_QUESTIONS,
+  AI_FALLBACK_TEXT,
   answerQuestion,
   type AiData,
 } from "@/lib/ai/answer"
+import { buildAiContext } from "@/lib/ai/context"
 import {
   executeAction,
   parseAction,
@@ -96,18 +98,18 @@ export default function AiAssistant() {
         return
       }
       const facts = answerQuestion(text, data)
-      // If a free AI key is configured on the server, /api/ai
-      // rephrases these facts; otherwise it returns them as-is
-      // (rule-based mode). Numbers always come from the app data.
-      let answer = facts
+      // হিসাব/greeting প্রশ্ন: facts আসল data থেকে, /api/ai শুধু
+      // সাজিয়ে দেয়। General প্রশ্নে facts null — তখন real AI
+      // (Groq) নিজে উত্তর দেয়, template আটকে দেয় না।
+      let answer = facts ?? AI_FALLBACK_TEXT
       try {
         const response = await fetch("/api/ai", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ question: text, facts }),
+          body: JSON.stringify({ question: text, facts: facts ?? "", context: buildAiContext(data) }),
         })
         if (response.ok) {
-          const json = (await response.json()) as { text?: string }
+          const json = (await response.json()) as { text?: string | null }
           if (json.text?.trim()) answer = json.text
         }
       } catch {
@@ -171,11 +173,11 @@ export default function AiAssistant() {
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
-        className="fixed right-4 bottom-24 z-50 flex items-center gap-2 rounded-full bg-emerald-600 px-5 py-3.5 text-base font-bold text-white shadow-lg shadow-emerald-900/30 transition hover:bg-emerald-500 xl:right-6 xl:bottom-6"
+        className="fixed right-3 bottom-20 z-50 flex size-12 items-center justify-center rounded-full bg-emerald-600 text-white shadow-lg shadow-emerald-900/30 transition hover:bg-emerald-500 xl:right-5 xl:bottom-5"
         aria-label="AI-কে জিজ্ঞেস করুন"
+        title="AI-কে জিজ্ঞেস করুন"
       >
         <Bot className="size-6" aria-hidden="true" />
-        AI-কে জিজ্ঞেস করুন
       </button>
 
       {open ? (

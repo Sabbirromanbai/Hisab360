@@ -5,13 +5,10 @@ import {
   summarizeLedger,
 } from "@/lib/ledger/calculations"
 import type { LedgerEntry } from "@/lib/ledger/types"
-import {
-  buildDueDashboard,
-  normalizePersonName,
-  reconcileBankCash,
-} from "@/lib/shamiti/insights"
+import { buildDueDashboard, reconcileBankCash } from "@/lib/shamiti/insights"
 import type { MoneyMinor, ShamitiData } from "@/lib/shamiti/types"
 import { calculateStock, summarizeTrading } from "@/lib/trading/calculations"
+import { extractNameQuery, nameMatchScore, searchPeople } from "./person"
 import { formatMoney } from "@/lib/trading/money"
 import type { TradingData } from "@/lib/trading/types"
 
@@ -91,7 +88,83 @@ function listLines(lines: string[], limit = 10): string {
   return [...lines.slice(0, limit), `…আরো ${lines.length - limit} জন`].join("\n")
 }
 
-export function answerQuestion(rawQuestion: string, data: AiData): string {
+/**
+ * Greeting intent, matched the way the owner actually greeted:
+ * সালাম দিলে সালামের উত্তর, hi/hello বললে hi-ই ফেরত।
+ * Latin greetings need word boundaries so "this" is not "hi".
+ */
+export function greetingReply(rawQuestion: string): string | null {
+  const q = rawQuestion.trim().toLocaleLowerCase()
+  if (/সালাম|assalam|salam/.test(q)) {
+    return "ওয়ালাইকুম আসসালাম! 😊 আমি আপনার হিসাব সহকারী। জিজ্ঞেস করুন, যেমন: “কে এই মাসে টাকা দেয়নি?” অথবা entry করতে বলুন: “রহিম ১৫০০ টাকা দিছে, জমা করো”।"
+  }
+  if (/কেমন আছ|how are you/.test(q)) {
+    return "আলহামদুলিল্লাহ, ভালো আছি 😊 আপনি কেমন আছেন? হিসাবের কিছু জানতে চাইলে জিজ্ঞেস করুন, যেমন: “কার কত due?”"
+  }
+  if (/\b(hi|hello|hey)\b|হাই|হ্যালো/.test(q)) {
+    return "Hi! 👋 আমি আপনার হিসাব সহকারী। হিসাবের কিছু জানতে চাইলে জিজ্ঞেস করুন, যেমন: “কে এই মাসে টাকা দেয়নি?” অথবা entry করতে বলুন: “রহিম ১৫০০ টাকা দিছে, জমা করো”।"
+  }
+  return null
+}
+
+
+/** Full hisab of one person from every module that mentions them. */
+export function personReport(
+  name: string,
+  data: AiData,
+  due: ReturnType<typeof buildDueDashboard>,
+  month: number,
+): string {
+  const lines: string[] = [`👤 ${name}-এর পুরো হিসাব:`]
+  const person = due.people.find((item) => nameMatchScore(name, item.name) >= 88)
+  if (person) {
+    lines.push(
+      `সমিতি: ${person.totalShares}টা share · মোট জমা ${money(person.totalPaidAll)} · Due (${BN_MONTHS[month]} পর্যন্ত) ${money(person.totalDue)}`,
+      person.currentMonthShortfall > 0
+        ? `${BN_MONTHS[month]} মাসে বাকি: ${money(person.currentMonthShortfall)}${person.currentMonthStatus === "part-paid" ? " (আংশিক দিয়েছেন)" : ""}`
+        : `${BN_MONTHS[month]} মাসের টাকা দেওয়া হয়ে গেছে ✅`,
+    )
+  }
+  const ledgerEntries = data.ledger.filter(
+    (entry) =>
+      nameMatchScore(name, entry.description) >= 62 ||
+      nameMatchScore(name, entry.category) >= 80,
+  )
+  if (ledgerEntries.length > 0) {
+    const moneyIn = ledgerEntries.filter((e) => e.direction === "in").reduce((t, e) => t + e.amount, 0)
+    const moneyOut = ledgerEntries.filter((e) => e.direction === "out").reduce((t, e) => t + e.amount, 0)
+    lines.push(
+      `BL Ledger: ${ledgerEntries.length}টা entry · ঢুকেছে ${money(moneyIn)} · বের হয়েছে ${money(moneyOut)} · net ${money(moneyIn - moneyOut)}`,
+    )
+  }
+  const party = data.trading.parties.find((item) => nameMatchScore(name, item.name) >= 80)
+  if (party) {
+    const sales = data.trading.sales
+      .filter((s) => s.customerId === party.id)
+      .reduce((sum, s) => sum + s.items.reduce((t, i) => t + i.quantity * i.unitPrice, 0), 0)
+    const purchases = data.trading.purchases
+      .filter((p) => p.supplierId === party.id)
+      .reduce((sum, p) => sum + p.items.reduce((t, i) => t + i.quantity * i.unitPrice, 0), 0)
+    const paidIn = data.trading.payments
+      .filter((p) => p.partyId === party.id && p.direction === "in")
+      .reduce((sum, p) => sum + p.amount, 0)
+    const paidOut = data.trading.payments
+      .filter((p) => p.partyId === party.id && p.direction === "out")
+      .reduce((sum, p) => sum + p.amount, 0)
+    lines.push(
+      `Trading (${party.kind === "customer" ? "ক্রেতা" : "সরবরাহকারী"}): বিক্রি ${money(sales)} · কেনা ${money(purchases)} · টাকা পেয়েছি ${money(paidIn)} · টাকা দিয়েছি ${money(paidOut)}`,
+    )
+  }
+  if (lines.length === 1) lines.push("এই নামে সমিতি/Ledger/Trading-এ কোনো হিসাব পেলাম না।")
+  return lines.join("\n")
+}
+
+/**
+ * Returns the data/greeting answer, or null when the question is a
+ * general one this rule layer cannot answer — the caller then sends
+ * it to the real AI model instead of showing a template.
+ */
+export function answerQuestion(rawQuestion: string, data: AiData): string | null {
   const question = rawQuestion.trim()
   const q = normalizeDigits(question).toLocaleLowerCase()
   const month = parseMonthIndex(question) ?? data.now.getMonth()
@@ -101,22 +174,44 @@ export function answerQuestion(rawQuestion: string, data: AiData): string {
 
   const has = (...words: string[]) => words.some((word) => q.includes(word))
 
-  // Person lookup: question contains a Shamiti member's name.
-  const person = due.people.find(
-    (item) =>
-      item.name.length >= 2 &&
-      normalizePersonName(question).includes(normalizePersonName(item.name)),
-  )
+  // Person lookup across Shamiti + Ledger + Trading. Names are
+  // stored in English, the owner asks in Bangla / partial /
+  // misspelled — lib/ai/person.ts folds both sides phonetically.
   const isAction = has("জমা কর", "entry", "যোগ কর", "add কর", "লিখে রাখ", "বসাও")
-  if (person && !isAction && has("কত", "due", "বাকি", "দিছে", "দিয়েছে", "share", "শেয়ার", "খুঁজ", "search", "তথ্য")) {
-    return [
-      `${person.name}: ${person.totalShares}টা share।`,
-      `মোট জমা: ${money(person.totalPaidAll)}`,
-      `Due (${BN_MONTHS[month]} পর্যন্ত): ${money(person.totalDue)}`,
-      person.currentMonthShortfall > 0
-        ? `${BN_MONTHS[month]} মাসে বাকি: ${money(person.currentMonthShortfall)}${person.currentMonthStatus === "part-paid" ? " (আংশিক দিয়েছেন)" : ""}`
-        : `${BN_MONTHS[month]} মাসের টাকা দেওয়া হয়ে গেছে ✅`,
-    ].join("\n")
+  const wantsPerson =
+    !isAction &&
+    has("কত", "due", "বাকি", "দিছে", "দিয়েছে", "share", "শেয়ার", "খুঁজ", "search", "তথ্য", "হিসাব", "hisab", "পাবো", "দিতে")
+  if (wantsPerson) {
+    const nameQuery = extractNameQuery(question)
+    const candidates = [
+      ...due.people.map((item) => ({ name: item.name, source: "সমিতি" })),
+      ...data.trading.parties.map((party) => ({ name: party.name, source: "Trading" })),
+      ...data.ledger
+        .map((entry) => entry.description.trim())
+        .filter((name) => name.length >= 2 && name.split(/\s+/).length <= 4)
+        .map((name) => ({ name, source: "Ledger" })),
+    ]
+    // Long sentence = general question, not a name lookup.
+    const matches =
+      nameQuery && nameQuery.split(/\s+/).length <= 3
+        ? searchPeople(nameQuery, candidates)
+        : []
+    const best = matches[0]
+    const second = matches[1]
+    if (best && best.score >= 62 && (!second || best.score - second.score >= 8 || best.score >= 88)) {
+      return personReport(best.name, data, due, month)
+    }
+    if (best && best.score >= 62) {
+      const options = matches.slice(0, 4).map((m) => `• ${m.name} (${m.source})`)
+      return `“${nameQuery}” নামে কয়েকজন পেলাম, কার হিসাব চান?\n${options.join("\n")}\nপুরো নামটা লিখে জিজ্ঞেস করুন।`
+    }
+    if (nameQuery && nameQuery.split(/\s+/).length <= 3 && has("খুঁজ", "search", "তথ্য", "হিসাব", "hisab")) {
+      const near = searchPeople(nameQuery, candidates)
+      const suggest = (near.length > 0 ? near : candidates.slice(0, 3).map((c) => ({ ...c, score: 0 })))
+        .slice(0, 4)
+        .map((m) => `• ${m.name} (${m.source})`)
+      return `“${nameQuery}” নামে কাউকে পেলাম না। কাছাকাছি নামগুলো:\n${suggest.join("\n")}\nনামটা ঠিক করে আবার জিজ্ঞেস করুন।`
+    }
   }
 
   if (has("দেয়নি", "দেয়নি", "দেয় নাই", "not paid", "কে কে বাকি", "কারা বাকি")) {
@@ -207,13 +302,17 @@ export function answerQuestion(rawQuestion: string, data: AiData): string {
     ].join("\n")
   }
 
-  if (has("সালাম", "hello", "hi", "হাই", "কেমন আছ")) {
-    return "ওয়ালাইকুম আসসালাম! আমি আপনার হিসাব সহকারী। জিজ্ঞেস করুন, যেমন: “কে এই মাসে টাকা দেয়নি?” অথবা entry করতে বলুন: “রহিম ১৫০০ টাকা দিছে, জমা করো”।"
-  }
+  const greeting = greetingReply(question)
+  if (greeting) return greeting
 
-  return [
-    "এটা আমি বুঝতে পারিনি। এভাবে জিজ্ঞেস করে দেখুন:",
-    ...AI_EXAMPLE_QUESTIONS.map((example) => `• ${example}`),
-    "Entry করতে: “রহিম ১৫০০ টাকা দিছে, জমা করো”",
-  ].join("\n")
+  // General question: no data intent matched. Null tells the caller
+  // to ask the real AI model; the template below is only the
+  // offline / no-key fallback.
+  return null
 }
+
+export const AI_FALLBACK_TEXT = [
+  "এটা আমি বুঝতে পারিনি। এভাবে জিজ্ঞেস করে দেখুন:",
+  ...AI_EXAMPLE_QUESTIONS.map((example) => `• ${example}`),
+  "Entry করতে: “রহিম ১৫০০ টাকা দিছে, জমা করো”",
+].join("\n")

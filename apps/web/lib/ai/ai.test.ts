@@ -41,11 +41,11 @@ test("parses Bangla digit amounts", () => {
 test("answers who has not paid and bank balance from real logic", () => {
   const data = makeData()
   const unpaid = answerQuestion("কে এই মাসে টাকা দেয়নি?", data)
-  assert.match(unpaid, /ডিসেম্বর/)
-  assert.match(unpaid, /জন/)
-  assert.match(answerQuestion("bank-এ কত আছে?", data), /Bank-এ আছে: ৳/)
-  assert.match(answerQuestion("Ledger-এ কাকে দিতে হবে?", data), /দিতে হবে/)
-  assert.match(answerQuestion("সব হিসাবের summary দাও", data), /summary/)
+  assert.match(unpaid ?? "", /ডিসেম্বর/)
+  assert.match(unpaid ?? "", /জন/)
+  assert.match(answerQuestion("bank-এ কত আছে?", data) ?? "", /Bank-এ আছে: ৳/)
+  assert.match(answerQuestion("Ledger-এ কাকে দিতে হবে?", data) ?? "", /দিতে হবে/)
+  assert.match(answerQuestion("সব হিসাবের summary দাও", data) ?? "", /summary/)
 })
 
 test("instalment command previews first, saves only on execute", () => {
@@ -99,6 +99,69 @@ test("ledger, expense, sale and settings actions parse + execute", () => {
     const result = executeAction(rate.action, data, { version: 1, entries: [] }, () => "r1")
     assert.equal(result.monthlyRateTaka, 2000)
   }
+})
+
+test("greeting matches how the owner greeted", () => {
+  const data = makeData()
+  // hi/hello -> hi back, never a salam reply.
+  for (const q of ["hi", "Hi!", "hello", "হাই", "হ্যালো"]) {
+    const reply = answerQuestion(q, data)
+    assert.match(reply ?? "", /^Hi!/, q)
+    assert.doesNotMatch(reply ?? "", /ওয়ালাইকুম/, q)
+  }
+  // সালাম দিলে ওয়ালাইকুম আসসালাম।
+  for (const q of ["আসসালামু আলাইকুম", "সালাম", "assalamu alaikum"]) {
+    assert.match(answerQuestion(q, data) ?? "", /ওয়ালাইকুম আসসালাম/, q)
+  }
+  assert.match(answerQuestion("কেমন আছো?", data) ?? "", /ভালো আছি/)
+  // "hi" inside another word is not a greeting.
+  assert.equal(answerQuestion("this is a test", data), null)
+})
+
+test("general question goes to real AI (null), data question stays on data", () => {
+  const data = makeData()
+  assert.equal(answerQuestion("ছোট ব্যবসায় হিসাব রাখার ৩টা টিপস দাও", data), null)
+  assert.equal(answerQuestion("আজ আবহাওয়া কেমন?", data), null)
+  assert.match(answerQuestion("কে এই মাসে টাকা দেয়নি?", data) ?? "", /জন/)
+  assert.match(answerQuestion("hi, কার কত due?", data) ?? "", /due/)
+})
+
+test("person search: Bangla name, partial, spelling variation", () => {
+  const data = makeData()
+  // Stored names are English (BAPPA/RANA); owner asks in Bangla.
+  assert.match(answerQuestion("বাপ্পার হিসাব দাও", data) ?? "", /BAPPA.*পুরো হিসাব/s)
+  assert.match(answerQuestion("রানার কত due?", data) ?? "", /RANA/)
+  assert.match(answerQuestion("bapa-r hisab dao", data) ?? "", /BAPPA/)
+  assert.match(answerQuestion("Bappa share কয়টা?", data) ?? "", /share/)
+  // Unknown person: suggest close names instead of silence.
+  const missing = answerQuestion("জরিনার হিসাব দাও", data) ?? ""
+  assert.match(missing, /পেলাম না|কয়েকজন/)
+})
+
+test("person report joins Shamiti + Ledger + Trading", () => {
+  const data = makeData()
+  data.ledger.push({
+    id: "l2", date: "2026-12-05", description: "BAPPA", category: "x",
+    direction: "in", amount: 2000_00, notes: "", createdAt: "", updatedAt: "",
+  })
+  data.trading.parties.push({
+    id: "t1", kind: "customer", name: "Bappa Traders", phone: "", email: "",
+    address: "", active: true, createdAt: "", updatedAt: "",
+  })
+  const report = answerQuestion("বাপ্পার পুরো হিসাব দাও", data) ?? ""
+  assert.match(report, /সমিতি:/)
+  assert.match(report, /BL Ledger:/)
+})
+
+test("AI context carries the whole app, capped", async () => {
+  const { buildAiContext } = await import("./context")
+  const context = buildAiContext(makeData())
+  assert.match(context, /সমিতি:/)
+  assert.match(context, /BAPPA/)
+  assert.match(context, /BL Ledger:/)
+  assert.match(context, /Trading:/)
+  assert.match(context, /চাল/)
+  assert.ok(context.length <= 7100)
 })
 
 test("delete via AI is refused", () => {
