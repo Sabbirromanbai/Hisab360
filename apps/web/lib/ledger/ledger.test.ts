@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { summarizeLedger, formatLedgerMoney } from "@/lib/ledger/calculations"
+import { summarizeLedger, formatLedgerMoney, formatSignedLedgerMoney, ledgerNetState, countLedgerDataQualityIssues } from "@/lib/ledger/calculations"
 import { LEDGER_STORAGE_KEY, createEmptyLedgerData, parseLedgerData, saveLedgerData } from "@/lib/ledger/storage"
 import type { LedgerEntry } from "@/lib/ledger/types"
 
@@ -75,4 +75,34 @@ test("invalid amount values are rejected", () => {
 
 test("empty ledger storage starts empty", () => {
   assert.deepEqual(createEmptyLedgerData(), { version: 1, entries: [] })
+})
+
+test("net balance is negative and payable when money out exceeds money in", () => {
+  const summary = summarizeLedger([
+    entry({ amount: 10000 }),
+    entry({ id: "ledger-2", direction: "out", amount: 25000 }),
+  ])
+  assert.equal(summary.net, -15000)
+  assert.equal(ledgerNetState(summary.net), "payable")
+  assert.equal(ledgerNetState(15000), "receivable")
+  assert.equal(ledgerNetState(0), "settled")
+  assert.equal(formatSignedLedgerMoney(-15000, "en"), "−৳ 150")
+  assert.equal(formatSignedLedgerMoney(15000, "en"), "৳ 150")
+})
+
+test("data-quality count flags missing date/category without inventing values", () => {
+  const entries = [
+    entry(),
+    entry({ id: "a", date: "" }),
+    entry({ id: "b", category: "  " }),
+    entry({ id: "c", date: "2026-99-99", category: "" }),
+  ]
+  assert.deepEqual(countLedgerDataQualityIssues(entries), {
+    missingDate: 2,
+    missingCategory: 2,
+    affectedEntries: 3,
+  })
+  // An entry with a missing (empty) date still loads, unchanged.
+  const parsed = parseLedgerData(JSON.stringify({ version: 1, entries: [entry({ date: "" })] }))
+  assert.equal(parsed.entries[0]?.date, "")
 })

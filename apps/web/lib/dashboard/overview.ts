@@ -47,10 +47,12 @@ export type OverviewData = {
 }
 
 export function formatOverviewMoney(amountMinor: number, locale: "en" | "bn"): string {
-  return `৳ ${new Intl.NumberFormat(locale === "bn" ? "bn-BD" : "en-BD", {
+  const formatted = new Intl.NumberFormat(locale === "bn" ? "bn-BD" : "en-BD", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  }).format(amountMinor / 100)}`
+  }).format(Math.abs(amountMinor) / 100)
+  // A negative balance (money out > money in) must show its minus sign.
+  return amountMinor < 0 ? `−৳ ${formatted}` : `৳ ${formatted}`
 }
 
 export function loadOverviewData(

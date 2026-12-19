@@ -16,11 +16,19 @@ import {
   readLocalHash,
   syncAllModules,
 } from "@/lib/sync/engine"
+import { useLanguage } from "@/components/language-provider"
 import {
   loadLastSyncedAt,
   SYNC_MODULES,
   type SyncModule,
 } from "@/lib/sync/meta"
+
+export type SyncStatus =
+  | "checking"
+  | "signed-out"
+  | "syncing"
+  | "synced"
+  | "error"
 
 export type SyncContextValue = {
   /** True once the initial session check has finished. */
@@ -28,7 +36,10 @@ export type SyncContextValue = {
   userEmail: string | null
   lastSyncedAt: string | null
   syncing: boolean
-  syncNow: () => Promise<void>
+  /** One clear status used everywhere; never claim synced on failure. */
+  status: SyncStatus
+  /** Resolves true only when the sync actually finished. */
+  syncNow: () => Promise<boolean>
   refreshSession: () => Promise<void>
 }
 
@@ -37,7 +48,8 @@ const SyncContext = createContext<SyncContextValue>({
   userEmail: null,
   lastSyncedAt: null,
   syncing: false,
-  syncNow: async () => {},
+  status: "checking",
+  syncNow: async () => false,
   refreshSession: async () => {},
 })
 
@@ -53,6 +65,7 @@ export default function SyncProvider({ children }: { children: ReactNode }) {
   const [userEmail, setUserEmail] = useState<string | null>(null)
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
+  const [syncFailed, setSyncFailed] = useState(false)
   const userRef = useRef<{ id: string; email: string } | null>(null)
   const timersRef = useRef<Map<SyncModule, ReturnType<typeof setTimeout>>>(
     new Map(),
@@ -68,8 +81,8 @@ export default function SyncProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const runSyncAll = useCallback(async () => {
-    if (!userRef.current) return
+  const runSyncAll = useCallback(async (): Promise<boolean> => {
+    if (!userRef.current) return false
     setSyncing(true)
     try {
       const results = await syncAllModules(window.localStorage)
@@ -79,11 +92,16 @@ export default function SyncProvider({ children }: { children: ReactNode }) {
       // older local copy in React state. Reload once so every screen
       // shows the server copy; the next sync then decides "none", so
       // this cannot loop.
+      setSyncFailed(false)
       if (Object.values(results).includes("pull")) {
         window.location.reload()
       }
+      return true
     } catch {
-      // Offline or server unavailable: local data keeps working.
+      // Offline or server unavailable: local data keeps working, and the
+      // status must say so instead of claiming "synced".
+      setSyncFailed(true)
+      return false
     } finally {
       setSyncing(false)
     }
@@ -132,6 +150,7 @@ export default function SyncProvider({ children }: { children: ReactNode }) {
           timersRef.current.delete(module)
           void pushModule(window.localStorage, module)
             .then(() => {
+              setSyncFailed(false)
               observedHashesRef.current.set(
                 module,
                 readLocalHash(window.localStorage, module),
@@ -139,6 +158,7 @@ export default function SyncProvider({ children }: { children: ReactNode }) {
               setLastSyncedAt(loadLastSyncedAt(window.localStorage))
             })
             .catch(() => {
+              setSyncFailed(true)
               // Will be reconciled again on the next sync.
             })
         }, PUSH_DEBOUNCE_MS),
@@ -165,9 +185,17 @@ export default function SyncProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const syncNow = useCallback(async () => {
-    await runSyncAll()
-  }, [runSyncAll])
+  const syncNow = useCallback(async () => runSyncAll(), [runSyncAll])
+
+  const status: SyncStatus = !ready
+    ? "checking"
+    : !userEmail
+      ? "signed-out"
+      : syncing
+        ? "syncing"
+        : syncFailed
+          ? "error"
+          : "synced"
 
   return (
     <SyncContext.Provider
@@ -176,11 +204,57 @@ export default function SyncProvider({ children }: { children: ReactNode }) {
         userEmail,
         lastSyncedAt,
         syncing,
+        status,
         syncNow,
         refreshSession,
       }}
     >
       {children}
     </SyncContext.Provider>
+  )
+}
+
+/**
+ * The one sync status shown on the dashboard, ledger and settings:
+ * plain words + last synced time (Asia/Dhaka), same everywhere.
+ */
+export function SyncStatusLine({ className = "" }: { className?: string }) {
+  const { t, locale } = useLanguage()
+  const { status, lastSyncedAt } = useSync()
+  const label =
+    status === "checking"
+      ? t("sync.statusChecking")
+      : status === "signed-out"
+        ? t("sync.statusSignedOut")
+        : status === "syncing"
+          ? t("sync.statusSyncing")
+          : status === "error"
+            ? t("sync.statusError")
+            : t("sync.statusSynced")
+  const dot =
+    status === "synced"
+      ? "bg-emerald-500"
+      : status === "syncing" || status === "checking"
+        ? "bg-amber-400 animate-pulse"
+        : status === "error"
+          ? "bg-rose-500"
+          : "bg-slate-400"
+  const lastSynced =
+    status !== "signed-out" && lastSyncedAt
+      ? t("sync.lastSynced", {
+          time: new Date(lastSyncedAt).toLocaleString(
+            locale === "bn" ? "bn-BD" : "en-GB",
+            { timeZone: "Asia/Dhaka" },
+          ),
+        })
+      : status === "synced"
+        ? t("sync.neverSynced")
+        : null
+  return (
+    <p role="status" className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold ${className}`}>
+      <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${dot}`} />
+      <span>{label}</span>
+      {lastSynced ? <span className="font-medium opacity-75">· {lastSynced}</span> : null}
+    </p>
   )
 }

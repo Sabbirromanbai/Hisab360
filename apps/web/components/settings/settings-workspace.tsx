@@ -9,7 +9,7 @@ import LanguageSwitcher from "@/components/language-switcher"
 import PrimaryNavigation from "@/components/primary-navigation"
 import ThemeToggle from "@/components/theme-toggle"
 import { useLanguage } from "@/components/language-provider"
-import { useSync } from "@/components/sync-provider"
+import { SyncStatusLine, useSync } from "@/components/sync-provider"
 import { useToast } from "@/components/toast-provider"
 import { signOut } from "@/lib/auth-client"
 import { translate } from "@/lib/i18n/messages"
@@ -35,8 +35,9 @@ export default function SettingsWorkspace() {
   const [signingOut, setSigningOut] = useState(false)
 
   async function handleSyncNow() {
-    await sync.syncNow()
-    toast.success(t("sync.synced"))
+    const ok = await sync.syncNow()
+    if (ok) toast.success(t("sync.synced"))
+    else toast.error(t("sync.statusError"))
   }
 
   async function handleSignOut() {
@@ -202,22 +203,13 @@ export default function SettingsWorkspace() {
                   <p className="mt-5 text-sm font-semibold text-[#203049] dark:text-[#edf3ff]">
                     {t("sync.signedInAs", { email: sync.userEmail })}
                   </p>
-                  <p className="mt-1.5 text-xs text-[#718098] dark:text-[#a7b3c8]">
-                    {sync.lastSyncedAt
-                      ? t("sync.lastSynced", {
-                          time: new Date(sync.lastSyncedAt).toLocaleString(
-                            locale === "bn" ? "bn-BD" : "en-GB",
-                            { timeZone: "Asia/Dhaka" },
-                          ),
-                        })
-                      : t("sync.neverSynced")}
-                  </p>
+                  <SyncStatusLine className="mt-2 text-[#51627a] dark:text-[#bdc8d8]" />
                   <div className="mt-4 grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={handleSyncNow}
                       disabled={sync.syncing}
-                      className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 text-sm font-bold text-white transition-colors hover:bg-emerald-700 disabled:opacity-70"
+                      className="flex min-h-14 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 text-base font-bold text-white transition-colors hover:bg-emerald-700 disabled:opacity-70"
                     >
                       <RefreshCw className={`size-4 ${sync.syncing ? "animate-spin" : ""}`} />
                       {sync.syncing ? t("sync.syncing") : t("sync.syncNow")}
@@ -235,7 +227,8 @@ export default function SettingsWorkspace() {
                 </>
               ) : (
                 <>
-                  <p className="mt-5 text-sm text-[#51627a] dark:text-[#bdc8d8]">
+                  <SyncStatusLine className="mt-5 text-[#51627a] dark:text-[#bdc8d8]" />
+                  <p className="mt-2 text-sm leading-6 text-[#51627a] dark:text-[#bdc8d8]">
                     {t("sync.notSignedIn")}
                   </p>
                   <Link

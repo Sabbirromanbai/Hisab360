@@ -8,6 +8,7 @@ import {
   CalendarDays,
   Cpu,
   Landmark,
+  LoaderCircle,
   Package,
   ReceiptText,
   UsersRound,
@@ -30,6 +31,8 @@ import {
   type OverviewData,
 } from "@/lib/dashboard/overview"
 import { initialShamitiData } from "@/lib/shamiti/source-2026"
+import { ledgerNetState } from "@/lib/ledger/calculations"
+import { SyncStatusLine } from "@/components/sync-provider"
 import { monthMessageKeys, type TranslationKey } from "@/lib/i18n/messages"
 
 const emptyOverview: OverviewData = {
@@ -90,6 +93,7 @@ function Sidebar() {
         <p className="mt-2 text-xs leading-5 text-[#718098] dark:text-[#a7b3c8]">
           {t("dashboard.liveWorkspaceDescription")}
         </p>
+        <SyncStatusLine className="mt-3 text-[#51627a] dark:text-[#bdc8d8]" />
       </div>
     </aside>
   )
@@ -130,10 +134,17 @@ function BalanceCard({ balance, locale }: { balance: number; locale: "en" | "bn"
             </span>
             <Cpu aria-hidden="true" className="size-5 text-white/45" />
           </div>
-          <p className="text-[32px] leading-none font-bold tracking-[-0.05em] tabular-nums sm:text-[38px] xl:text-[42px]">
+          <p className="break-words text-[32px] leading-none font-bold tracking-[-0.05em] tabular-nums sm:text-[38px] xl:text-[42px]">
             {display}
           </p>
-          <p className="mt-3 text-[11px] font-medium text-sky-100/70">
+          <p className="mt-3 text-sm font-bold text-sky-50">
+            {ledgerNetState(balance) === "payable"
+              ? t("ledger.payable")
+              : ledgerNetState(balance) === "receivable"
+                ? t("ledger.receivable")
+                : t("ledger.settled")}
+          </p>
+          <p className="mt-1 text-[11px] font-medium text-sky-100/70">
             {t("dashboard.ledgerBalanceLabel")}
           </p>
         </div>
@@ -378,14 +389,28 @@ export default function Page() {
               <DashboardGreeting />
             </h1>
             <p className="mt-2 text-[13px] text-[#718098] dark:text-[#a7b3c8]">{t("dashboard.summary")}</p>
+            <SyncStatusLine className="mt-3 text-[#51627a] dark:text-[#bdc8d8]" />
           </section>
 
           {!loaded ? (
-            <div className="rounded-[24px] border border-[#e1e8f2] bg-white p-6 text-sm text-[#718098] dark:border-[#28364d] dark:bg-[#141f32] dark:text-[#a7b3c8]">
-              {t("dashboard.loading")}
+            <div role="status" aria-busy="true" aria-label={t("dashboard.loading")}>
+              <p className="mb-4 flex items-center gap-3 text-base font-semibold text-[#51627a] dark:text-[#bdc8d8]">
+                <LoaderCircle aria-hidden="true" className="size-6 animate-spin" />
+                {t("dashboard.loading")}
+              </p>
+              <div aria-hidden="true" className="grid animate-pulse gap-4 sm:gap-5 lg:grid-cols-12">
+                <div className="min-h-[250px] rounded-[27px] bg-slate-200/80 dark:bg-white/[0.07] lg:col-span-7" />
+                <div className="min-h-[250px] rounded-[24px] bg-slate-200/80 dark:bg-white/[0.07] lg:col-span-5" />
+                <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 lg:col-span-12 xl:grid-cols-4">
+                  {[0, 1, 2, 3].map((item) => (
+                    <div key={item} className="min-h-[128px] rounded-[24px] bg-slate-200/80 dark:bg-white/[0.07]" />
+                  ))}
+                </div>
+                <div className="min-h-[220px] rounded-[24px] bg-slate-200/80 dark:bg-white/[0.07] lg:col-span-12" />
+              </div>
             </div>
-          ) : null}
-
+          ) : (
+            <>
           {errors.length > 0 ? (
             <div role="alert" className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-100">
               {t("dashboard.storageWarning")}
@@ -400,11 +425,11 @@ export default function Page() {
               <p className="mt-1 text-xs text-[#718098] dark:text-[#a7b3c8]">{t("dashboard.openModuleDescription")}</p>
               <div className="mt-4 grid gap-2.5 sm:grid-cols-3 lg:grid-cols-1">
                 {actions.map(({ href, label, detail, icon: Icon, tone }) => (
-                  <Link key={href} href={href} className="flex min-h-[58px] items-center gap-3 rounded-xl border border-[#dce4ef] bg-white px-3 transition-colors hover:border-emerald-300 hover:bg-emerald-50/50 dark:border-[#33425b] dark:bg-[#101a2b] dark:hover:border-emerald-400/30">
+                  <Link key={href} href={href} className="flex min-h-16 items-center gap-3 rounded-xl border border-[#dce4ef] bg-white px-3 transition-colors hover:border-emerald-300 hover:bg-emerald-50/50 dark:border-[#33425b] dark:bg-[#101a2b] dark:hover:border-emerald-400/30">
                     <span className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${tone}`}><Icon className="size-[18px]" /></span>
                     <span className="min-w-0">
-                      <span className="block text-xs font-semibold text-[#203049] dark:text-[#edf3ff]">{label}</span>
-                      <span className="mt-0.5 block text-[10px] text-[#718098] dark:text-[#a7b3c8]">{detail}</span>
+                      <span className="block truncate text-base font-bold text-[#203049] dark:text-[#edf3ff]">{label}</span>
+                      <span className="mt-0.5 block truncate text-xs text-[#718098] dark:text-[#a7b3c8]">{detail}</span>
                     </span>
                   </Link>
                 ))}
@@ -437,7 +462,7 @@ export default function Page() {
                 icon={Landmark}
                 label={t("dashboard.ledgerNet")}
                 value={formatOverviewMoney(data.ledgerBalance, locale)}
-                caption={`${data.ledgerCount} ${t("dashboard.ledgerEntries")}`}
+                caption={`${ledgerNetState(data.ledgerBalance) === "payable" ? t("ledger.payable") : ledgerNetState(data.ledgerBalance) === "receivable" ? t("ledger.receivable") : t("ledger.settled")} · ${data.ledgerCount} ${t("dashboard.ledgerEntries")}`}
                 tone="sky"
               />
             </div>
@@ -445,6 +470,8 @@ export default function Page() {
             <MonthlyShamitiChart values={data.shamitiMonthly} />
             <RecentActivities activities={data.activities} />
           </div>
+            </>
+          )}
         </div>
       </main>
 

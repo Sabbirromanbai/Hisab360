@@ -118,8 +118,10 @@ export function applyEntry(
     }
 
     if (command.kind === "acc") {
+      // ACC is separate money from installments, but an entry may carry
+      // the month it was paid in so month-wise ACC can be shown.
       if (command.monthIndex !== null) {
-        throw new Error("ACC entries are separate from monthly installments.")
+        assertMonthIndex(command.monthIndex)
       }
 
       previousValue = record.acc
@@ -223,6 +225,22 @@ export function applyEntry(
     command.mode,
   )
 
+  if (
+    command.paymentDate != null &&
+    !/^\d{4}-\d{2}-\d{2}$/.test(command.paymentDate)
+  ) {
+    throw new Error("Payment date must be a valid date.")
+  }
+  if (
+    command.method != null &&
+    command.method !== "cash" &&
+    command.method !== "bank" &&
+    command.method !== "mobile"
+  ) {
+    throw new Error("Choose how the payment was received: cash, bank or mobile.")
+  }
+  const note = command.note?.trim() ? command.note.trim().slice(0, 200) : null
+
   return {
     ...nextData,
     transactionHistory: [
@@ -236,6 +254,9 @@ export function applyEntry(
         previousValue,
         value: updatedValue,
         createdAt: command.createdAt,
+        paymentDate: command.paymentDate ?? null,
+        method: command.method ?? null,
+        note,
       },
     ],
   }

@@ -23,6 +23,7 @@ export type EntryKind =
   | "cash-deposit"
   | "cheque-withdrawal"
 export type EntryMode = "add" | "replace"
+export type PaymentMethod = "cash" | "bank" | "mobile"
 
 export type ShareRecord = {
   id: string
@@ -65,6 +66,10 @@ export type EntryHistory = {
   previousValue: MoneyMinor | null
   value: MoneyMinor
   createdAt: string
+  /** Optional payment details (added 2026-12-19; older entries omit them). */
+  paymentDate?: string | null
+  method?: PaymentMethod | null
+  note?: string | null
 }
 
 export type ShamitiData = {
@@ -98,6 +103,9 @@ export type EntryCommand = {
   monthIndex: MonthIndex | null
   value: MoneyMinor
   createdAt: string
+  paymentDate?: string | null
+  method?: PaymentMethod | null
+  note?: string | null
 }
 
 export type MonthlySummary = {

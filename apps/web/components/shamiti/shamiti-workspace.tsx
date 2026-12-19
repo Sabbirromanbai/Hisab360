@@ -46,15 +46,27 @@ import { useLanguage } from "@/components/language-provider"
 import { useToast } from "@/components/toast-provider"
 import PrimaryNavigation from "@/components/primary-navigation"
 import ThemeToggle from "@/components/theme-toggle"
+import { monthMessageKeys, type TranslationKey } from "@/lib/i18n/messages"
 import {
-  monthMessageKeys,
-  type TranslationKey,
-} from "@/lib/i18n/messages"
-import {
+  sText,
   translateShamitiError,
   translateWorkbookDiscrepancy,
 } from "@/lib/i18n/shamiti-messages"
-import { applyEntry, calculateSummary, getWorkbookDiscrepancies } from "@/lib/shamiti/calculations"
+import {
+  accByMonth,
+  allocateSplit,
+  buildDueDashboard,
+  findDuplicateInstallment,
+  normalizePersonName,
+  reconcileBankCash,
+  type PersonGroup,
+} from "@/lib/shamiti/insights"
+import { loadLastSyncedAt } from "@/lib/sync/meta"
+import {
+  applyEntry,
+  calculateSummary,
+  getWorkbookDiscrepancies,
+} from "@/lib/shamiti/calculations"
 import {
   parseShamitiBackup,
   restoreShamitiBackup,
@@ -78,6 +90,7 @@ import {
   type EntryCommand,
   type EntryKind,
   type EntryMode,
+  type PaymentMethod,
   type ShamitiData,
   type ShareRecord,
 } from "@/lib/shamiti/types"
@@ -88,6 +101,56 @@ type EntryDraft = {
   monthIndex: number | null
   mode: EntryMode
   amount: string
+  amountTouched: boolean
+  paymentDate: string
+  method: PaymentMethod
+  note: string
+  split: boolean
+  splitMode: "due" | "equal"
+  duplicateConfirmed: boolean
+}
+
+const LAST_METHOD_KEY = "hisab360:shamiti:last-method"
+
+function useLastSyncedAt(): string | null {
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null)
+  useEffect(() => {
+    const read = () => setLastSyncedAt(loadLastSyncedAt(window.localStorage))
+    read()
+    window.addEventListener("storage", read)
+    const timer = window.setInterval(read, 30_000)
+    return () => {
+      window.removeEventListener("storage", read)
+      window.clearInterval(timer)
+    }
+  }, [])
+  return lastSyncedAt
+}
+
+function formatSyncedAt(iso: string, locale: "bn" | "en"): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return new Intl.DateTimeFormat(locale === "bn" ? "bn-BD" : "en-BD", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date)
+}
+
+function SyncNote({ className = "" }: { className?: string }) {
+  const { locale } = useLanguage()
+  const lastSyncedAt = useLastSyncedAt()
+  return (
+    <span className={className}>
+      {sText(locale, "cloudSync")}{" "}
+      <span className="font-semibold">
+        {lastSyncedAt
+          ? sText(locale, "lastSynced", {
+              time: formatSyncedAt(lastSyncedAt, locale),
+            })
+          : sText(locale, "notSyncedYet")}
+      </span>
+    </span>
+  )
 }
 
 type PendingRestore = {
@@ -151,7 +214,8 @@ const colors = {
   page: "bg-[#f1f5fb] text-[#172338] dark:bg-[#0b1321] dark:text-[#edf3ff]",
   panel:
     "min-w-0 rounded-[24px] border border-[#e1e8f2] bg-white shadow-[0_12px_30px_-24px_rgba(27,45,75,0.5)] dark:border-[#28364d] dark:bg-[#141f32]",
-  heading: "text-[15px] font-semibold tracking-[-0.02em] text-[#1b2a40] dark:text-[#f1f5ff]",
+  heading:
+    "text-[15px] font-semibold tracking-[-0.02em] text-[#1b2a40] dark:text-[#f1f5ff]",
   muted: "text-xs leading-5 text-[#718098] dark:text-[#a7b3c8]",
   input:
     "h-12 w-full rounded-xl border border-[#dce4ef] bg-white px-3 text-sm text-[#203049] outline-none transition-colors placeholder:text-[#94a1b5] focus-visible:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500/20 dark:border-[#33425b] dark:bg-[#101a2b] dark:text-white dark:placeholder:text-[#8492a8] dark:focus-visible:border-emerald-400",
@@ -197,7 +261,8 @@ function Brand() {
       </div>
       <div>
         <p className="text-[16px] leading-5 font-bold tracking-[-0.04em] text-[#172338] dark:text-white">
-          HISAB<span className="text-emerald-600 dark:text-emerald-300">360</span>
+          HISAB
+          <span className="text-emerald-600 dark:text-emerald-300">360</span>
         </p>
         <p className="mt-0.5 text-[9px] font-semibold tracking-[0.15em] text-[#8290a4] uppercase dark:text-[#92a0b6]">
           {t("shamiti.brand")}
@@ -211,19 +276,21 @@ function Sidebar() {
   const { t } = useLanguage()
 
   return (
-    <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[#e0e7f1] bg-[#f7f9fd] px-5 py-7 dark:border-[#28364d] dark:bg-[#101a2b] lg:flex">
+    <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[#e0e7f1] bg-[#f7f9fd] px-5 py-7 lg:flex dark:border-[#28364d] dark:bg-[#101a2b]">
       <Brand />
-      <p className="mb-3 mt-10 px-3 text-[10px] font-semibold tracking-[0.14em] text-[#8b98ac] uppercase dark:text-[#8593aa]">
+      <p className="mt-10 mb-3 px-3 text-[10px] font-semibold tracking-[0.14em] text-[#8b98ac] uppercase dark:text-[#8593aa]">
         {t("common.workspace")}
       </p>
       <PrimaryNavigation active="Shamiti" />
       <div className="mt-auto rounded-2xl border border-emerald-200/70 bg-emerald-50/70 p-4 dark:border-emerald-400/15 dark:bg-emerald-400/[0.06]">
         <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-200">
           <ShieldCheck aria-hidden="true" className="size-4" />
-          <span className="text-xs font-semibold">{t("shamiti.safeRecords")}</span>
+          <span className="text-xs font-semibold">
+            {t("shamiti.safeRecords")}
+          </span>
         </div>
         <p className="mt-2 text-[11px] leading-5 text-[#667890] dark:text-[#a7b3c8]">
-          {t("shamiti.sourceProtection")}
+          <SyncNote />
         </p>
       </div>
     </aside>
@@ -255,11 +322,13 @@ function SummaryCard({
           <p className="text-[11px] font-semibold text-[#56677f] dark:text-[#bdc8da]">
             {t(label)}
           </p>
-          <p className="mt-2 break-words text-[19px] leading-tight font-bold tracking-[-0.045em] text-[#16243a] dark:text-white sm:text-[22px]">
+          <p className="mt-2 text-[24px] leading-tight font-bold tracking-[-0.045em] break-words text-[#16243a] sm:text-[28px] dark:text-white">
             {value}
           </p>
         </div>
-        <span className={`flex size-10 shrink-0 items-center justify-center rounded-[14px] ${style.icon}`}>
+        <span
+          className={`flex size-10 shrink-0 items-center justify-center rounded-[14px] ${style.icon}`}
+        >
           <Icon aria-hidden="true" className="size-[19px]" strokeWidth={1.9} />
         </span>
       </div>
@@ -293,8 +362,10 @@ function ActionCard({
       "border-amber-200 bg-amber-50/80 text-amber-950 hover:border-amber-300 hover:bg-amber-100/80 dark:border-amber-400/20 dark:bg-[#2b241a] dark:text-amber-100 dark:hover:bg-[#3b3020]",
   }
   const iconStyles = {
-    emerald: "bg-emerald-600 text-white dark:bg-emerald-400/20 dark:text-emerald-200",
-    violet: "bg-violet-600 text-white dark:bg-violet-400/20 dark:text-violet-200",
+    emerald:
+      "bg-emerald-600 text-white dark:bg-emerald-400/20 dark:text-emerald-200",
+    violet:
+      "bg-violet-600 text-white dark:bg-violet-400/20 dark:text-violet-200",
     amber: "bg-amber-500 text-white dark:bg-amber-400/20 dark:text-amber-200",
   }
 
@@ -303,14 +374,16 @@ function ActionCard({
       type="button"
       variant="outline"
       disabled={disabled}
-      className={`group h-auto min-h-[76px] justify-start gap-3 rounded-[20px] border p-3 text-left shadow-sm shadow-slate-900/[0.02] transition-colors sm:min-h-[88px] sm:p-4 ${styles[tone]}`}
+      className={`group h-auto min-h-[88px] justify-start gap-3 rounded-[20px] border p-3 text-left shadow-sm shadow-slate-900/[0.02] transition-colors sm:min-h-[88px] sm:p-4 ${styles[tone]}`}
       onClick={onClick}
     >
-      <span className={`flex size-11 shrink-0 items-center justify-center rounded-2xl ${iconStyles[tone]}`}>
+      <span
+        className={`flex size-11 shrink-0 items-center justify-center rounded-2xl ${iconStyles[tone]}`}
+      >
         <Icon aria-hidden="true" className="size-[21px]" strokeWidth={2} />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-bold">{t(title)}</span>
+        <span className="block text-base font-bold">{t(title)}</span>
         <span className="mt-1 block text-[10px] font-medium opacity-70 sm:text-[11px]">
           {t(detail)}
         </span>
@@ -346,11 +419,7 @@ function SectionHeading({
 }
 
 function getMemberTotal(record: ShareRecord): number {
-  return sumMoney([
-    ...record.installments,
-    record.acc,
-    ...record.fines,
-  ])
+  return sumMoney([...record.installments, record.acc, ...record.fines])
 }
 
 function getInitials(name: string): string {
@@ -363,52 +432,152 @@ function getInitials(name: string): string {
     .toUpperCase()
 }
 
-function MemberCard({
-  record,
+function PersonCard({
+  person,
   index,
-  onOpen,
+  expanded,
+  onToggle,
+  onOpenShare,
+  onTakePayment,
 }: {
-  record: ShareRecord
+  person: PersonGroup
   index: number
-  onOpen: () => void
+  expanded: boolean
+  onToggle: () => void
+  onOpenShare: (record: ShareRecord) => void
+  onTakePayment: (person: PersonGroup) => void
 }) {
-  const { t } = useLanguage()
+  const { locale, t } = useLanguage()
+  const sharesLabel =
+    person.totalShares === 1
+      ? sText(locale, "oneShare")
+      : sText(locale, "sharesUnit", { count: person.totalShares })
 
   return (
-    <li>
-      <button
-        type="button"
-        onClick={onOpen}
-        className="group flex min-h-[78px] w-full items-center gap-3 rounded-[19px] border border-[#e2e9f2] bg-white p-3 text-left shadow-[0_8px_20px_-20px_rgba(27,45,75,0.6)] transition-colors hover:border-emerald-300 hover:bg-emerald-50/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:border-[#293850] dark:bg-[#141f32] dark:hover:border-emerald-400/40 dark:hover:bg-[#172a35] sm:p-4"
-      >
+    <li className="min-w-0 rounded-[19px] border border-[#e2e9f2] bg-white p-3 shadow-[0_8px_20px_-20px_rgba(27,45,75,0.6)] sm:p-4 dark:border-[#293850] dark:bg-[#141f32]">
+      <div className="flex items-center gap-3">
         <span
-          className={`flex size-11 shrink-0 items-center justify-center rounded-[16px] text-xs font-bold ${memberAccents[index % memberAccents.length]}`}
+          className={`flex size-12 shrink-0 items-center justify-center rounded-[16px] text-sm font-bold ${memberAccents[index % memberAccents.length]}`}
         >
-          {getInitials(record.name)}
+          {getInitials(person.name)}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-bold text-[#1d2c43] dark:text-white">
-            {record.name}
+          <span className="block truncate text-[15px] font-bold text-[#1d2c43] dark:text-white">
+            {person.name}
           </span>
-          <span className="mt-1 block text-[10px] font-medium text-[#75849b] dark:text-[#a8b4c8]">
-            {t("shamiti.share", { serial: record.serial })}{" "}
-            <span className="px-1 text-slate-300">·</span>
-            {t("shamiti.record", { row: record.sourceRow })}
+          <span className="mt-0.5 block text-xs font-semibold text-[#75849b] dark:text-[#a8b4c8]">
+            {sharesLabel}
+            {" · "}
+            {sText(locale, "totalPaid")} {formatMoney(person.totalPaidAll)}
+          </span>
+          <span
+            className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[11px] font-bold ${
+              person.currentMonthShortfall > 0
+                ? "bg-rose-50 text-rose-800 dark:bg-rose-400/10 dark:text-rose-200"
+                : "bg-emerald-50 text-emerald-800 dark:bg-emerald-400/10 dark:text-emerald-200"
+            }`}
+          >
+            {person.currentMonthShortfall > 0
+              ? sText(locale, "notPaidThisMonth", {
+                  amount: formatMoney(person.currentMonthShortfall),
+                })
+              : sText(locale, "paidThisMonth")}
           </span>
         </span>
         <span className="shrink-0 text-right">
-          <span className="block text-[11px] font-bold tabular-nums text-[#344761] dark:text-[#e1e8f4]">
-            {formatMoney(getMemberTotal(record))}
+          <span className="block text-[10px] font-semibold text-[#75849b] dark:text-[#a8b4c8]">
+            {sText(locale, "totalDue")}
           </span>
-          <span className="mt-1 block text-[9px] font-semibold tracking-wide text-emerald-700 uppercase dark:text-emerald-300">
-            {t("shamiti.viewRecord")}
+          <span
+            className={`block text-lg font-bold tabular-nums ${
+              person.totalDue > 0
+                ? "text-rose-700 dark:text-rose-300"
+                : "text-emerald-700 dark:text-emerald-300"
+            }`}
+          >
+            {formatMoney(person.totalDue)}
           </span>
         </span>
-        <ChevronRight
-          aria-hidden="true"
-          className="size-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 dark:text-slate-500"
-        />
-      </button>
+      </div>
+
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          aria-expanded={expanded}
+          className="h-11 rounded-xl text-sm font-bold"
+          onClick={onToggle}
+        >
+          {expanded ? sText(locale, "hideShares") : sText(locale, "viewShares")}
+          <ChevronDown
+            aria-hidden="true"
+            className={`size-4 transition-transform ${expanded ? "rotate-180" : ""}`}
+          />
+        </Button>
+        <Button
+          type="button"
+          className="h-11 rounded-xl bg-emerald-600 text-sm font-bold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-[#06251c]"
+          onClick={() => onTakePayment(person)}
+        >
+          {sText(locale, "takeMoney")}
+        </Button>
+      </div>
+
+      {expanded ? (
+        <ul className="mt-3 grid gap-2">
+          {person.shares.map((share) => (
+            <li key={share.record.id}>
+              <button
+                type="button"
+                onClick={() => onOpenShare(share.record)}
+                className="min-h-[64px] w-full rounded-[15px] border border-[#e2e9f2] bg-[#f9fbfe] p-3 text-left transition-colors hover:border-emerald-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 dark:border-[#2d3b53] dark:bg-[#17243a] dark:hover:border-emerald-400/40"
+              >
+                <span className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-[#1d2c43] dark:text-white">
+                    {sText(locale, "shareNo", { serial: share.record.serial })}
+                  </span>
+                  <span className="text-sm font-bold text-[#344761] tabular-nums dark:text-[#e1e8f4]">
+                    {sText(locale, "totalPaid")}{" "}
+                    {formatMoney(getMemberTotal(share.record))}
+                    {" · "}
+                    <span
+                      className={
+                        share.due > 0
+                          ? "text-rose-700 dark:text-rose-300"
+                          : "text-emerald-700 dark:text-emerald-300"
+                      }
+                    >
+                      {sText(locale, "totalDue")} {formatMoney(share.due)}
+                    </span>
+                  </span>
+                </span>
+                <span className="mt-2 flex flex-wrap gap-1.5">
+                  {share.unpaidMonths.length === 0 ? (
+                    <span className="rounded-full bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-800 dark:bg-emerald-400/10 dark:text-emerald-200">
+                      {sText(locale, "noUnpaidMonths")}
+                    </span>
+                  ) : (
+                    <>
+                      <span className="py-1 text-[11px] font-semibold text-[#75849b] dark:text-[#a8b4c8]">
+                        {sText(locale, "unpaidMonths")}:
+                      </span>
+                      {share.unpaidMonths.map((month) => (
+                        <span
+                          key={month.monthIndex}
+                          className="rounded-full bg-rose-50 px-2 py-1 text-[11px] font-bold text-rose-800 dark:bg-rose-400/10 dark:text-rose-200"
+                        >
+                          {getMonthLabel(month.monthIndex, t)}{" "}
+                          {formatMoney(month.shortfall)}
+                        </span>
+                      ))}
+                    </>
+                  )}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </li>
   )
 }
@@ -464,11 +633,11 @@ function SheetBackdrop({
         aria-modal="true"
         aria-labelledby={labelledBy}
         tabIndex={-1}
-        className="max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-t-[28px] border border-[#dce5f0] bg-[#f8faff] p-4 pb-[max(env(safe-area-inset-bottom),16px)] shadow-2xl shadow-slate-950/25 dark:border-[#34445e] dark:bg-[#111b2c] sm:rounded-[28px] sm:p-6"
+        className="max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-t-[28px] border border-[#dce5f0] bg-[#f8faff] p-4 pb-[max(env(safe-area-inset-bottom),16px)] shadow-2xl shadow-slate-950/25 sm:rounded-[28px] sm:p-6 dark:border-[#34445e] dark:bg-[#111b2c]"
       >
         <div
           aria-hidden="true"
-          className="mx-auto mb-4 h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-600 sm:hidden"
+          className="mx-auto mb-4 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-600"
         />
         {children}
       </section>
@@ -478,7 +647,8 @@ function SheetBackdrop({
 
 function EntrySheet({
   draft,
-  members,
+  data,
+  expectedMonthly,
   busy,
   error,
   onDraftChange,
@@ -486,19 +656,101 @@ function EntrySheet({
   onCancel,
 }: {
   draft: EntryDraft
-  members: ShamitiData["records"]
+  data: ShamitiData
+  expectedMonthly: number
   busy: boolean
   error: string | null
   onDraftChange: (draft: EntryDraft) => void
   onSubmit: (event: FormEvent<HTMLFormElement>) => void
   onCancel: () => void
 }) {
-  const { t } = useLanguage()
+  const { locale, t } = useLanguage()
   const Icon = kindIcons[draft.kind]
   const needsMember =
-    draft.kind === "installment" || draft.kind === "acc" || draft.kind === "fine"
-  const needsMonth = draft.kind !== "acc"
+    draft.kind === "installment" ||
+    draft.kind === "acc" ||
+    draft.kind === "fine"
   const titleId = "shamiti-entry-title"
+
+  const selectedRecord =
+    data.records.find((record) => record.id === draft.memberId) ?? null
+  const personShares = selectedRecord
+    ? data.records.filter(
+        (record) =>
+          normalizePersonName(record.name) ===
+          normalizePersonName(selectedRecord.name)
+      )
+    : []
+  const canSplit =
+    draft.kind === "installment" &&
+    draft.mode === "add" &&
+    personShares.length > 1
+
+  let parsedAmount: number | null = null
+  try {
+    parsedAmount = draft.amount.trim() ? parseMoneyInput(draft.amount) : null
+  } catch {
+    parsedAmount = null
+  }
+
+  const duplicate =
+    draft.kind === "installment" &&
+    draft.mode === "add" &&
+    draft.memberId !== null &&
+    draft.monthIndex !== null &&
+    !draft.split
+      ? findDuplicateInstallment(
+          data,
+          draft.memberId,
+          draft.monthIndex,
+          parsedAmount,
+          draft.paymentDate || null
+        )
+      : null
+  const duplicateBlocked = duplicate !== null && !draft.duplicateConfirmed
+
+  const splitPreview =
+    canSplit &&
+    draft.split &&
+    parsedAmount !== null &&
+    draft.monthIndex !== null
+      ? allocateSplit(
+          parsedAmount,
+          personShares.map((record) => ({
+            id: record.id,
+            due: Math.max(
+              0,
+              expectedMonthly -
+                (record.installments[draft.monthIndex ?? 0] ?? 0)
+            ),
+          })),
+          draft.splitMode
+        )
+      : null
+
+  function suggestAmount(memberId: string | null, monthIndex: number | null) {
+    if (
+      draft.kind !== "installment" ||
+      draft.mode !== "add" ||
+      draft.amountTouched ||
+      memberId === null ||
+      monthIndex === null
+    ) {
+      return draft.amount
+    }
+    const record = data.records.find((item) => item.id === memberId)
+    const shortfall = Math.max(
+      0,
+      expectedMonthly - (record?.installments[monthIndex] ?? 0)
+    )
+    return shortfall > 0 ? formatMoneyInput(shortfall) : draft.amount
+  }
+
+  const methodOptions: { value: PaymentMethod; label: string }[] = [
+    { value: "cash", label: sText(locale, "methodCash") },
+    { value: "bank", label: sText(locale, "methodBank") },
+    { value: "mobile", label: sText(locale, "methodMobile") },
+  ]
 
   return (
     <SheetBackdrop onDismiss={onCancel} labelledBy={titleId}>
@@ -508,7 +760,10 @@ function EntrySheet({
             <Icon aria-hidden="true" className="size-6" />
           </span>
           <div className="min-w-0">
-            <h2 id={titleId} className="text-lg font-bold tracking-[-0.03em] text-[#18283f] dark:text-white">
+            <h2
+              id={titleId}
+              className="text-lg font-bold tracking-[-0.03em] text-[#18283f] dark:text-white"
+            >
               {t(kindLabelKeys[draft.kind])}
             </h2>
             <p className={`mt-1 ${colors.muted}`}>
@@ -523,44 +778,51 @@ function EntrySheet({
 
       <form className="grid gap-4" onSubmit={onSubmit}>
         {needsMember ? (
-          <label className="grid gap-2 text-xs font-bold text-[#455670] dark:text-[#c1ccdd]">
+          <label className="grid gap-2 text-sm font-bold text-[#455670] dark:text-[#c1ccdd]">
             {t("shamiti.entry.memberShare")}
             <select
               required
               value={draft.memberId ?? ""}
-              onChange={(event) =>
+              onChange={(event) => {
+                const memberId = event.target.value || null
                 onDraftChange({
                   ...draft,
-                  memberId: event.target.value || null,
+                  memberId,
+                  split: false,
+                  duplicateConfirmed: false,
+                  amount: suggestAmount(memberId, draft.monthIndex),
                 })
-              }
-              className={colors.input}
+              }}
+              className={`${colors.input} h-14 text-base`}
             >
               <option value="">{t("shamiti.entry.chooseMember")}</option>
-              {members.map((member) => (
+              {data.records.map((member) => (
                 <option key={member.id} value={member.id}>
-                  {member.name} · {t("shamiti.share", { serial: member.serial })} ·{" "}
-                  {t("shamiti.record", { row: member.sourceRow })}
+                  {member.name} ·{" "}
+                  {sText(locale, "shareNo", { serial: member.serial })}
                 </option>
               ))}
             </select>
           </label>
         ) : null}
 
-        {needsMonth ? (
-          <label className="grid gap-2 text-xs font-bold text-[#455670] dark:text-[#c1ccdd]">
+        <div className="grid grid-cols-2 gap-3">
+          <label className="grid gap-2 text-sm font-bold text-[#455670] dark:text-[#c1ccdd]">
             {t("common.month")}
             <select
               required
               value={draft.monthIndex === null ? "" : String(draft.monthIndex)}
-              onChange={(event) =>
+              onChange={(event) => {
+                const monthIndex =
+                  event.target.value === "" ? null : Number(event.target.value)
                 onDraftChange({
                   ...draft,
-                  monthIndex:
-                    event.target.value === "" ? null : Number(event.target.value),
+                  monthIndex,
+                  duplicateConfirmed: false,
+                  amount: suggestAmount(draft.memberId, monthIndex),
                 })
-              }
-              className={colors.input}
+              }}
+              className={`${colors.input} h-14 text-base`}
             >
               <option value="">{t("shamiti.entry.chooseMonth")}</option>
               {MONTHS.map((month, monthIndex) => (
@@ -570,12 +832,32 @@ function EntrySheet({
               ))}
             </select>
           </label>
-        ) : null}
+          <label className="grid gap-2 text-sm font-bold text-[#455670] dark:text-[#c1ccdd]">
+            {sText(locale, "paymentDate")}
+            <input
+              type="date"
+              required
+              value={draft.paymentDate}
+              onChange={(event) =>
+                onDraftChange({
+                  ...draft,
+                  paymentDate: event.target.value,
+                  duplicateConfirmed: false,
+                })
+              }
+              className={`${colors.input} h-14 text-base`}
+            />
+          </label>
+        </div>
 
-        <label className="grid gap-2 text-xs font-bold text-[#455670] dark:text-[#c1ccdd]">
-          {t(draft.mode === "add" ? "shamiti.entry.amountToAdd" : "shamiti.entry.newAmount")}
-          <span className="flex h-[60px] items-center gap-2 rounded-[16px] border border-[#dce4ef] bg-white px-4 transition-colors focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/20 dark:border-[#33425b] dark:bg-[#101a2b] dark:focus-within:border-emerald-400">
-            <span className="text-xl font-semibold text-emerald-700 dark:text-emerald-300">
+        <label className="grid gap-2 text-sm font-bold text-[#455670] dark:text-[#c1ccdd]">
+          {t(
+            draft.mode === "add"
+              ? "shamiti.entry.amountToAdd"
+              : "shamiti.entry.newAmount"
+          )}
+          <span className="flex h-[64px] items-center gap-2 rounded-[16px] border border-[#dce4ef] bg-white px-4 transition-colors focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/20 dark:border-[#33425b] dark:bg-[#101a2b] dark:focus-within:border-emerald-400">
+            <span className="text-2xl font-semibold text-emerald-700 dark:text-emerald-300">
               ৳
             </span>
             <input
@@ -584,11 +866,16 @@ function EntrySheet({
               required
               value={draft.amount}
               onChange={(event) =>
-                onDraftChange({ ...draft, amount: event.target.value })
+                onDraftChange({
+                  ...draft,
+                  amount: event.target.value,
+                  amountTouched: true,
+                  duplicateConfirmed: false,
+                })
               }
               placeholder="0.00"
               aria-describedby={error ? "shamiti-entry-error" : undefined}
-              className="h-full min-w-0 flex-1 bg-transparent text-xl font-bold tabular-nums text-[#18283f] outline-none placeholder:text-[#a3afbf] dark:text-white dark:placeholder:text-[#75849b]"
+              className="h-full min-w-0 flex-1 bg-transparent text-2xl font-bold text-[#18283f] tabular-nums outline-none placeholder:text-[#a3afbf] dark:text-white dark:placeholder:text-[#75849b]"
             />
             <span className="text-[10px] font-semibold text-[#8290a4] dark:text-[#9aa8be]">
               {t("shamiti.entry.currency")}
@@ -596,17 +883,170 @@ function EntrySheet({
           </span>
         </label>
 
-        {draft.kind === "fine" ? (
-          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs leading-5 text-amber-950 dark:border-amber-400/20 dark:bg-[#2b241a] dark:text-amber-100">
-            {t("shamiti.entry.finePolicy")}
+        {needsMember ? (
+          <fieldset className="grid gap-2">
+            <legend className="text-sm font-bold text-[#455670] dark:text-[#c1ccdd]">
+              {sText(locale, "howPaid")}
+            </legend>
+            <div className="grid grid-cols-3 gap-2">
+              {methodOptions.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={draft.method === option.value}
+                  onClick={() =>
+                    onDraftChange({ ...draft, method: option.value })
+                  }
+                  className={`min-h-[52px] rounded-xl border px-2 text-sm font-bold transition-colors ${
+                    draft.method === option.value
+                      ? "border-emerald-600 bg-emerald-600 text-white dark:border-emerald-400 dark:bg-emerald-400 dark:text-[#06251c]"
+                      : "border-[#dce4ef] bg-white text-[#455670] dark:border-[#33425b] dark:bg-[#101a2b] dark:text-[#d4deed]"
+                  }`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+        ) : null}
+
+        {canSplit && selectedRecord ? (
+          <div className="rounded-2xl border border-violet-200 bg-violet-50 p-3.5 dark:border-violet-400/20 dark:bg-[#211d36]">
+            <label className="flex min-h-[44px] cursor-pointer items-center gap-3 text-sm font-bold text-violet-950 dark:text-violet-100">
+              <input
+                type="checkbox"
+                checked={draft.split}
+                onChange={(event) =>
+                  onDraftChange({ ...draft, split: event.target.checked })
+                }
+                className="size-6 shrink-0 accent-violet-700"
+              />
+              <span>
+                {sText(locale, "splitTitle")}
+                <span className="mt-0.5 block text-xs font-medium opacity-75">
+                  {sText(locale, "splitDetail", {
+                    name: selectedRecord.name,
+                    count: personShares.length,
+                  })}
+                </span>
+              </span>
+            </label>
+            {draft.split ? (
+              <>
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      ["due", sText(locale, "splitByDue")],
+                      ["equal", sText(locale, "splitEqual")],
+                    ] as const
+                  ).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={draft.splitMode === mode}
+                      onClick={() =>
+                        onDraftChange({ ...draft, splitMode: mode })
+                      }
+                      className={`min-h-[48px] rounded-xl border px-2 text-sm font-bold ${
+                        draft.splitMode === mode
+                          ? "border-violet-700 bg-violet-700 text-white"
+                          : "border-violet-300 bg-white text-violet-900 dark:border-violet-400/30 dark:bg-[#17243a] dark:text-violet-100"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {splitPreview ? (
+                  <ul className="mt-3 grid gap-1 text-sm font-semibold text-violet-950 dark:text-violet-100">
+                    {splitPreview.map((item) => {
+                      const record = personShares.find(
+                        (share) => share.id === item.id
+                      )
+                      return (
+                        <li
+                          key={item.id}
+                          className="flex items-center justify-between gap-2"
+                        >
+                          <span>
+                            {sText(locale, "shareNo", {
+                              serial: record?.serial ?? "",
+                            })}
+                          </span>
+                          <span className="tabular-nums">
+                            {formatMoney(item.amount)}
+                          </span>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                ) : null}
+              </>
+            ) : null}
           </div>
         ) : null}
+
+        {duplicate && draft.monthIndex !== null ? (
+          <div
+            role="alert"
+            className="rounded-2xl border border-rose-300 bg-rose-50 p-3.5 text-sm leading-6 text-rose-950 dark:border-rose-400/30 dark:bg-rose-400/10 dark:text-rose-100"
+          >
+            <p className="font-semibold">
+              {duplicate.sameDateSameAmount
+                ? sText(locale, "duplicateSameDate")
+                : sText(locale, "duplicateWarning", {
+                    month: getMonthLabel(draft.monthIndex, t),
+                    amount: formatMoney(duplicate.existingAmount),
+                  })}
+            </p>
+            <label className="mt-2 flex min-h-[44px] cursor-pointer items-center gap-3 font-bold">
+              <input
+                type="checkbox"
+                checked={draft.duplicateConfirmed}
+                onChange={(event) =>
+                  onDraftChange({
+                    ...draft,
+                    duplicateConfirmed: event.target.checked,
+                  })
+                }
+                className="size-6 shrink-0 accent-rose-700"
+              />
+              {sText(locale, "duplicateConfirm")}
+            </label>
+          </div>
+        ) : null}
+
+        {draft.kind === "acc" ? (
+          <div className="rounded-2xl border border-violet-200 bg-violet-50 p-3.5 text-sm leading-6 text-violet-950 dark:border-violet-400/20 dark:bg-[#211d36] dark:text-violet-100">
+            {sText(locale, "accExplain")}
+          </div>
+        ) : null}
+
+        {draft.kind === "fine" ? (
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-sm leading-6 text-amber-950 dark:border-amber-400/20 dark:bg-[#2b241a] dark:text-amber-100">
+            {sText(locale, "fineExplain")}
+          </div>
+        ) : null}
+
+        <label className="grid gap-2 text-sm font-bold text-[#455670] dark:text-[#c1ccdd]">
+          {sText(locale, "noteOptional")}
+          <input
+            type="text"
+            maxLength={200}
+            value={draft.note}
+            onChange={(event) =>
+              onDraftChange({ ...draft, note: event.target.value })
+            }
+            placeholder={sText(locale, "notePlaceholder")}
+            className={`${colors.input} h-14 text-base`}
+          />
+        </label>
 
         {error ? (
           <p
             id="shamiti-entry-error"
             role="alert"
-            className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-200"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm font-medium text-rose-800 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-200"
           >
             {error}
           </p>
@@ -616,7 +1056,7 @@ function EntrySheet({
           <Button
             type="button"
             variant="outline"
-            className="h-12 rounded-xl border-[#dce4ef] bg-white text-sm font-semibold text-[#455670] dark:border-[#33425b] dark:bg-[#17243a] dark:text-[#d4deed]"
+            className="h-14 rounded-xl border-[#dce4ef] bg-white text-base font-semibold text-[#455670] dark:border-[#33425b] dark:bg-[#17243a] dark:text-[#d4deed]"
             disabled={busy}
             onClick={onCancel}
           >
@@ -624,8 +1064,8 @@ function EntrySheet({
           </Button>
           <Button
             type="submit"
-            className="h-12 rounded-xl bg-emerald-600 text-sm font-bold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-[#06251c] dark:hover:bg-emerald-400"
-            disabled={busy}
+            className="h-14 rounded-xl bg-emerald-600 text-base font-bold text-white hover:bg-emerald-700 disabled:opacity-50 dark:bg-emerald-500 dark:text-[#06251c] dark:hover:bg-emerald-400"
+            disabled={busy || duplicateBlocked}
           >
             {busy ? <LoaderCircle /> : <Check />}
             {t("shamiti.entry.save")}
@@ -651,7 +1091,7 @@ function EditButton({
     <Button
       type="button"
       variant="outline"
-      className="h-9 min-w-16 rounded-lg border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 dark:border-[#3a4960] dark:bg-[#17243a] dark:text-slate-200"
+      className="h-11 min-w-[72px] rounded-xl border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 dark:border-[#3a4960] dark:bg-[#17243a] dark:text-slate-200"
       disabled={disabled}
       onClick={onClick}
     >
@@ -680,39 +1120,46 @@ function MonthValue({
       : "bg-amber-50 text-amber-950 dark:bg-amber-400/[0.08] dark:text-amber-100"
 
   return (
-    <div className={`flex min-w-0 items-center justify-between gap-2 rounded-[17px] p-3 ${toneClass}`}>
+    <div
+      className={`flex min-w-0 items-center justify-between gap-2 rounded-[17px] p-3 ${toneClass}`}
+    >
       <div className="min-w-0">
-        <p className="text-[10px] font-semibold opacity-70">{label}</p>
+        <p className="text-xs font-semibold opacity-70">{label}</p>
         <p className="mt-1 truncate text-sm font-bold tabular-nums">
           {formatMoney(value)}
         </p>
       </div>
-      <EditButton
-        label={label}
-        onClick={onEdit}
-        disabled={disabled}
-      />
+      <EditButton label={label} onClick={onEdit} disabled={disabled} />
     </div>
   )
 }
 
 function MemberSheet({
   record,
+  data,
+  expectedMonthly,
   canEdit,
   onClose,
   onEdit,
+  onTakePayment,
 }: {
   record: ShareRecord
+  data: ShamitiData
+  expectedMonthly: number
   canEdit: boolean
   onClose: () => void
   onEdit: (
     kind: EntryKind,
     monthIndex: number | null,
-    value: number | null,
+    value: number | null
   ) => void
+  onTakePayment: () => void
 }) {
-  const { t } = useLanguage()
-  const [selectedMonth, setSelectedMonth] = useState(0)
+  const { locale, t } = useLanguage()
+  const [selectedMonth, setSelectedMonth] = useState(() =>
+    new Date().getMonth()
+  )
+  const acc = accByMonth(data, record)
   const titleId = "shamiti-member-title"
 
   function installmentAt(monthIndex: number) {
@@ -728,13 +1175,11 @@ function MemberSheet({
       <header className="mb-5 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-[10px] font-bold tracking-[0.13em] text-emerald-700 uppercase dark:text-emerald-300">
-            {t("shamiti.share", { serial: record.serial })}{" "}
-            <span className="px-1 text-slate-300">·</span>
-            {t("shamiti.record", { row: record.sourceRow })}
+            {sText(locale, "shareNo", { serial: record.serial })}
           </p>
           <h2
             id={titleId}
-            className="mt-1 break-words text-xl font-bold tracking-[-0.035em] text-[#18283f] dark:text-white"
+            className="mt-1 text-xl font-bold tracking-[-0.035em] break-words text-[#18283f] dark:text-white"
           >
             {record.name}
           </h2>
@@ -747,12 +1192,21 @@ function MemberSheet({
         <CloseButton onClick={onClose} />
       </header>
 
+      <Button
+        type="button"
+        disabled={!canEdit}
+        onClick={onTakePayment}
+        className="mb-4 h-14 w-full rounded-2xl bg-emerald-600 text-base font-bold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-[#06251c]"
+      >
+        {sText(locale, "takeMoney")} · {formatMoney(expectedMonthly)}
+      </Button>
+
       <div className="mb-4 grid grid-cols-2 gap-3">
         <div className="rounded-[18px] border border-violet-200/80 bg-violet-50 p-3.5 dark:border-violet-400/20 dark:bg-[#211d36]">
           <p className="text-[10px] font-bold text-violet-800 dark:text-violet-200">
             {t("common.acc")}
           </p>
-          <p className="mt-1.5 text-base font-bold text-violet-950 dark:text-white">
+          <p className="mt-1.5 text-xl font-bold text-violet-950 dark:text-white">
             {formatMoney(record.acc)}
           </p>
         </div>
@@ -760,7 +1214,7 @@ function MemberSheet({
           <p className="text-[10px] font-bold text-emerald-800 dark:text-emerald-200">
             {t("shamiti.entry.totalRecorded")}
           </p>
-          <p className="mt-1.5 text-base font-bold text-emerald-950 dark:text-white">
+          <p className="mt-1.5 text-xl font-bold text-emerald-950 dark:text-white">
             {formatMoney(getMemberTotal(record))}
           </p>
         </div>
@@ -771,8 +1225,13 @@ function MemberSheet({
           <p className="text-xs font-bold text-[#344761] dark:text-[#e4ebf6]">
             {t("shamiti.entry.accBalance")}
           </p>
-          <p className="mt-1 text-[10px] text-[#718098] dark:text-[#a7b3c8]">
-            {t("shamiti.entry.accSeparate")}
+          <p className="mt-1 text-xs leading-5 text-[#718098] dark:text-[#a7b3c8]">
+            {sText(locale, "accExplain")}
+            {acc.unknownMonth !== 0
+              ? ` ${sText(locale, "accMonthUnknown", {
+                  amount: formatMoney(acc.unknownMonth),
+                })}`
+              : ""}
           </p>
         </div>
         <EditButton
@@ -823,6 +1282,13 @@ function MemberSheet({
             }
           />
           <MonthValue
+            label={t("common.acc")}
+            value={acc.months[selectedMonth] ?? 0}
+            tone="amber"
+            disabled={!canEdit}
+            onEdit={() => onEdit("acc", selectedMonth, null)}
+          />
+          <MonthValue
             label={t("shamiti.kind.fine")}
             value={fineAt(selectedMonth)}
             tone="amber"
@@ -833,10 +1299,11 @@ function MemberSheet({
             <span className="font-semibold text-slate-600 dark:text-slate-300">
               {t("shamiti.entry.monthTotal")}
             </span>
-            <span className="font-bold tabular-nums text-slate-900 dark:text-white">
+            <span className="font-bold text-slate-900 tabular-nums dark:text-white">
               {formatMoney(
                 (installmentAt(selectedMonth) ?? 0) +
-                  (fineAt(selectedMonth) ?? 0),
+                  (acc.months[selectedMonth] ?? 0) +
+                  (fineAt(selectedMonth) ?? 0)
               )}
             </span>
           </div>
@@ -844,9 +1311,10 @@ function MemberSheet({
       </div>
 
       <div className="hidden overflow-hidden rounded-[17px] border border-[#e1e8f1] bg-white sm:block dark:border-[#2d3b53] dark:bg-[#17243a]">
-        <div className="grid grid-cols-[1fr_1.2fr_1.2fr_1fr] border-b border-[#e8edf4] bg-slate-50 px-3 py-2.5 text-[9px] font-bold tracking-wide text-[#718098] uppercase dark:border-[#2d3b53] dark:bg-white/[0.03] dark:text-[#9eabc0]">
+        <div className="grid grid-cols-[1fr_1.2fr_1fr_1.2fr_1fr] border-b border-[#e8edf4] bg-slate-50 px-3 py-2.5 text-[9px] font-bold tracking-wide text-[#718098] uppercase dark:border-[#2d3b53] dark:bg-white/[0.03] dark:text-[#9eabc0]">
           <span>{t("common.month")}</span>
           <span>{t("common.installment")}</span>
+          <span>{t("common.acc")}</span>
           <span>{t("common.fine")}</span>
           <span>{t("common.total")}</span>
         </div>
@@ -854,7 +1322,7 @@ function MemberSheet({
           {MONTHS.map((month, monthIndex) => (
             <div
               key={month}
-              className="grid grid-cols-[1fr_1.2fr_1.2fr_1fr] items-center border-b border-[#edf1f6] px-3 py-2 text-[11px] last:border-0 dark:border-[#2d3b53]/70"
+              className="grid grid-cols-[1fr_1.2fr_1fr_1.2fr_1fr] items-center border-b border-[#edf1f6] px-3 py-2 text-[11px] last:border-0 dark:border-[#2d3b53]/70"
             >
               <span className="font-semibold text-[#42536c] dark:text-[#d4deed]">
                 {getMonthLabel(monthIndex, t)}
@@ -865,28 +1333,26 @@ function MemberSheet({
                   label={`${getMonthLabel(monthIndex, t)} ${t("common.installment")}`}
                   disabled={!canEdit}
                   onClick={() =>
-                    onEdit(
-                      "installment",
-                      monthIndex,
-                      installmentAt(monthIndex),
-                    )
+                    onEdit("installment", monthIndex, installmentAt(monthIndex))
                   }
                 />
+              </span>
+              <span className="font-semibold text-violet-800 dark:text-violet-200">
+                {formatMoney(acc.months[monthIndex] ?? 0)}
               </span>
               <span className="flex items-center justify-between gap-1 pr-1 text-amber-800 dark:text-amber-200">
                 {formatMoney(fineAt(monthIndex))}
                 <EditButton
                   label={`${getMonthLabel(monthIndex, t)} ${t("common.fine")}`}
                   disabled={!canEdit}
-                  onClick={() =>
-                    onEdit("fine", monthIndex, fineAt(monthIndex))
-                  }
+                  onClick={() => onEdit("fine", monthIndex, fineAt(monthIndex))}
                 />
               </span>
-              <span className="font-bold tabular-nums text-[#344761] dark:text-[#e4ebf6]">
+              <span className="font-bold text-[#344761] tabular-nums dark:text-[#e4ebf6]">
                 {formatMoney(
                   (installmentAt(monthIndex) ?? 0) +
-                    (fineAt(monthIndex) ?? 0),
+                    (acc.months[monthIndex] ?? 0) +
+                    (fineAt(monthIndex) ?? 0)
                 )}
               </span>
             </div>
@@ -897,13 +1363,7 @@ function MemberSheet({
   )
 }
 
-function EmptyState({
-  title,
-  detail,
-}: {
-  title: string
-  detail: string
-}) {
+function EmptyState({ title, detail }: { title: string; detail: string }) {
   return (
     <div className="rounded-[20px] border border-dashed border-[#d9e2ef] bg-white/70 px-4 py-8 text-center dark:border-[#34435b] dark:bg-white/[0.02]">
       <p className="text-sm font-bold text-[#42536c] dark:text-[#d4deed]">
@@ -936,7 +1396,7 @@ function Disclosure({
           className="size-5 shrink-0 text-[#73829a] transition-transform group-open:rotate-180 dark:text-[#a7b3c8]"
         />
       </summary>
-      <div className="border-t border-[#e8edf4] px-4 py-4 dark:border-[#2d3b53] sm:px-5">
+      <div className="border-t border-[#e8edf4] px-4 py-4 sm:px-5 dark:border-[#2d3b53]">
         {children}
       </div>
     </details>
@@ -973,12 +1433,16 @@ function MonthlyCollections({
                 {formatMoney(monthly?.total ?? 0)}
               </p>
               <p className="mt-1 text-[9px] leading-4 text-[#718098] dark:text-[#a7b3c8]">
-                {t("common.installment")} {formatMoney(monthly?.installments ?? 0)}
+                {t("common.installment")}{" "}
+                {formatMoney(monthly?.installments ?? 0)}
                 <br />
                 {t("common.fine")} {formatMoney(monthly?.fine ?? 0)}
               </p>
               <p className="mt-1.5 border-t border-[#e4eaf2] pt-1.5 text-[9px] text-[#8290a4] dark:border-[#33425b] dark:text-[#9aa8be]">
-                {t("shamiti.monthly.workbookTotal")} {formatMoney(data.sourceMonthlyCollectionTotals[monthIndex] ?? null)}
+                {t("shamiti.monthly.workbookTotal")}{" "}
+                {formatMoney(
+                  data.sourceMonthlyCollectionTotals[monthIndex] ?? null
+                )}
               </p>
             </article>
           )
@@ -992,8 +1456,12 @@ function MonthlyCollections({
               <th className="px-3 py-3">{t("common.month")}</th>
               <th className="px-3 py-3">{t("common.installment")}</th>
               <th className="px-3 py-3">{t("common.fine")}</th>
-              <th className="px-3 py-3">{t("shamiti.monthly.totalCollection")}</th>
-              <th className="px-3 py-3">{t("shamiti.monthly.workbookTotal")}</th>
+              <th className="px-3 py-3">
+                {t("shamiti.monthly.totalCollection")}
+              </th>
+              <th className="px-3 py-3">
+                {t("shamiti.monthly.workbookTotal")}
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -1017,7 +1485,9 @@ function MonthlyCollections({
                     {formatMoney(monthly?.total ?? 0)}
                   </td>
                   <td className="px-3 py-3 text-[#718098] dark:text-[#a7b3c8]">
-                    {formatMoney(data.sourceMonthlyCollectionTotals[monthIndex] ?? null)}
+                    {formatMoney(
+                      data.sourceMonthlyCollectionTotals[monthIndex] ?? null
+                    )}
                   </td>
                 </tr>
               )
@@ -1033,7 +1503,9 @@ function MonthlyCollections({
                 {formatMoney(summary.totalFine)}
               </td>
               <td className="px-3 py-3 text-[#293a53] dark:text-white">
-                {formatMoney(sumMoney(summary.months.map((month) => month.total)))}
+                {formatMoney(
+                  sumMoney(summary.months.map((month) => month.total))
+                )}
               </td>
               <td className="px-3 py-3 text-[#718098] dark:text-[#a7b3c8]">
                 {formatMoney(sumMoney(data.sourceMonthlyCollectionTotals))}
@@ -1055,7 +1527,8 @@ function MonthlyBankMobile({
   canEdit: boolean
   onEdit: (kind: EntryKind, monthIndex: number, value: number | null) => void
 }) {
-  const { t } = useLanguage()
+  const { locale, t } = useLanguage()
+  const recon = reconcileBankCash(data)
 
   return (
     <div className="space-y-2 sm:hidden">
@@ -1075,14 +1548,19 @@ function MonthlyBankMobile({
               <span className="text-[10px] text-[#718098] dark:text-[#a7b3c8]">
                 {t("common.bankDeposit")} {formatMoney(bank?.deposit ?? null)}
               </span>
-              <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-slate-400" />
+              <ChevronDown
+                aria-hidden="true"
+                className="size-4 shrink-0 text-slate-400"
+              />
             </summary>
             <div className="grid gap-2 border-t border-[#e4eaf2] p-3 dark:border-[#33425b]">
               <MobileBankValue
                 label={t("common.bankDeposit")}
                 value={bank?.deposit ?? null}
                 disabled={!canEdit}
-                onEdit={() => onEdit("bank-deposit", monthIndex, bank?.deposit ?? null)}
+                onEdit={() =>
+                  onEdit("bank-deposit", monthIndex, bank?.deposit ?? null)
+                }
               />
               <MobileBankValue
                 label={t("common.cashDeposit")}
@@ -1096,12 +1574,47 @@ function MonthlyBankMobile({
                 disabled={!canEdit}
                 onEdit={() => onEdit("cheque-withdrawal", monthIndex, cheque)}
               />
+              <div className="grid gap-1 rounded-xl bg-white px-3 py-2.5 text-xs font-semibold text-[#344761] dark:bg-[#101a2b] dark:text-[#e1e8f4]">
+                <span className="flex justify-between gap-2">
+                  <span>{sText(locale, "monthOpening")}</span>
+                  <span className="tabular-nums">
+                    {formatMoney(recon.months[monthIndex]?.bankOpening ?? 0)}
+                  </span>
+                </span>
+                <span className="flex justify-between gap-2">
+                  <span>{sText(locale, "monthClosing")}</span>
+                  <span className="tabular-nums">
+                    {formatMoney(recon.months[monthIndex]?.bankClosing ?? 0)}
+                  </span>
+                </span>
+                <span className="flex justify-between gap-2">
+                  <span>{sText(locale, "cashInHand")}</span>
+                  <span className="tabular-nums">
+                    {formatMoney(recon.months[monthIndex]?.cashInHand ?? 0)}
+                  </span>
+                </span>
+                <span
+                  className={`flex justify-between gap-2 ${
+                    (recon.months[monthIndex]?.difference ?? 0) !== 0
+                      ? "font-bold text-rose-700 dark:text-rose-300"
+                      : "text-emerald-700 dark:text-emerald-300"
+                  }`}
+                >
+                  <span>{sText(locale, "difference")}</span>
+                  <span className="tabular-nums">
+                    {formatMoney(recon.months[monthIndex]?.difference ?? 0)}
+                  </span>
+                </span>
+              </div>
               <p className="px-1 text-[10px] text-[#718098] dark:text-[#a7b3c8]">
-                {t("shamiti.bank.cashComponent")} {formatMoney(bank?.cashComponent ?? null)}
+                {t("shamiti.bank.cashComponent")}{" "}
+                {formatMoney(bank?.cashComponent ?? null)}
                 {" · "}
-                {t("shamiti.bank.personalDeposit")} {formatMoney(bank?.personalDeposit ?? null)}
+                {t("shamiti.bank.personalDeposit")}{" "}
+                {formatMoney(bank?.personalDeposit ?? null)}
                 {" · "}
-                {t("common.balance")} {formatMoney(bank?.calculatedBalance ?? null)}
+                {t("common.balance")}{" "}
+                {formatMoney(bank?.calculatedBalance ?? null)}
               </p>
               {bank?.remarks ? (
                 <p className="px-1 text-[10px] text-[#718098] dark:text-[#a7b3c8]">
@@ -1153,16 +1666,87 @@ function BankAndCash({
   canEdit: boolean
   onEdit: (kind: EntryKind, monthIndex: number, value: number | null) => void
 }) {
-  const { t } = useLanguage()
+  const { locale, t } = useLanguage()
+  const recon = reconcileBankCash(data)
+  const differenceBad = recon.totalDifference !== 0
 
   return (
     <Disclosure
       icon={Landmark}
-      title={t("shamiti.bank.title")}
-      detail={t("shamiti.bank.detail")}
+      title={sText(locale, "reconTitle")}
+      detail={sText(locale, "reconDetail")}
     >
+      <div className="mb-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+        <FinanceMiniCard
+          label={sText(locale, "openingBank")}
+          value={formatMoney(recon.openingBank)}
+          tone="violet"
+        />
+        <FinanceMiniCard
+          label={sText(locale, "bankNow")}
+          value={formatMoney(recon.closingBank)}
+          tone={recon.closingBank < 0 ? "rose" : "emerald"}
+        />
+        <FinanceMiniCard
+          label={sText(locale, "cashInHand")}
+          value={formatMoney(recon.cashInHand)}
+          tone={recon.cashInHand < 0 ? "rose" : "amber"}
+        />
+        <FinanceMiniCard
+          label={sText(locale, "collection")}
+          value={formatMoney(recon.totalCollection)}
+          tone="emerald"
+        />
+      </div>
+
+      <div
+        className={`mb-4 rounded-[18px] border p-4 ${
+          differenceBad
+            ? "border-rose-300 bg-rose-50 dark:border-rose-400/30 dark:bg-rose-400/10"
+            : "border-emerald-200 bg-emerald-50 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08]"
+        }`}
+      >
+        <p className="text-sm font-bold text-[#1b2a40] dark:text-white">
+          {sText(locale, "equation")}
+        </p>
+        <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-base font-semibold text-[#344761] tabular-nums dark:text-[#e1e8f4]">
+          <span>{formatMoney(recon.totalCollection)}</span>
+          <span aria-hidden="true">=</span>
+          <span>{formatMoney(recon.totalBankDeposits)}</span>
+          <span aria-hidden="true">+</span>
+          <span>{formatMoney(recon.totalCashDeposits)}</span>
+          <span aria-hidden="true">+</span>
+          <span>{formatMoney(recon.totalWithdrawals)}</span>
+        </p>
+        <p
+          className={`mt-2 text-lg font-bold tabular-nums ${
+            differenceBad
+              ? "text-rose-700 dark:text-rose-300"
+              : "text-emerald-700 dark:text-emerald-300"
+          }`}
+        >
+          {differenceBad
+            ? `${sText(locale, "difference")}: ${formatMoney(recon.totalDifference)}`
+            : sText(locale, "differenceOk")}
+        </p>
+        {differenceBad ? (
+          <p className="mt-1 text-xs leading-5 text-[#5b6b82] dark:text-[#bdc8da]">
+            {sText(locale, "differenceNote")}
+          </p>
+        ) : null}
+        {recon.closingBank < 0 ? (
+          <p className="mt-1 text-xs leading-5 font-semibold text-rose-800 dark:text-rose-200">
+            {sText(locale, "bankNegativeNote")}
+          </p>
+        ) : null}
+      </div>
+
       <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-        <FinanceMiniCard label={t("shamiti.bank.deposits")} value={formatMoney(summary.bankDeposits)} tone="emerald" />
+        <FinanceMiniCard
+          label={t("shamiti.bank.deposits")}
+          value={formatMoney(summary.bankDeposits)}
+          tone="emerald"
+        />
         <FinanceMiniCard
           label={t("shamiti.bank.cashDeposits")}
           value={formatMoney(summary.cashDeposits)}
@@ -1175,20 +1759,27 @@ function BankAndCash({
           note={data.chequeWithdrawalRemark}
           tone="rose"
         />
-        <FinanceMiniCard label={t("shamiti.bank.netBalance")} value={formatMoney(summary.netBalance)} tone="amber" />
+        <FinanceMiniCard
+          label={t("shamiti.bank.netBalance")}
+          value={formatMoney(summary.netBalance)}
+          tone="amber"
+        />
       </div>
 
       <MonthlyBankMobile data={data} canEdit={canEdit} onEdit={onEdit} />
 
       <div className="hidden overflow-x-auto sm:block">
-        <table className="w-full min-w-[720px] text-left text-xs">
+        <table className="w-full min-w-[860px] text-left text-xs">
           <thead>
             <tr className="border-b border-[#e7edf5] text-[10px] font-bold tracking-wide text-[#74839a] uppercase dark:border-[#2d3b53] dark:text-[#9eabc0]">
               <th className="px-3 py-3">{t("common.month")}</th>
+              <th className="px-3 py-3">{sText(locale, "collection")}</th>
               <th className="px-3 py-3">{t("common.bankDeposit")}</th>
               <th className="px-3 py-3">{t("common.cashDeposit")}</th>
               <th className="px-3 py-3">{t("common.chequeWithdrawal")}</th>
-              <th className="px-3 py-3">{t("shamiti.bank.balance")}</th>
+              <th className="px-3 py-3">{sText(locale, "difference")}</th>
+              <th className="px-3 py-3">{sText(locale, "monthOpening")}</th>
+              <th className="px-3 py-3">{sText(locale, "monthClosing")}</th>
             </tr>
           </thead>
           <tbody>
@@ -1204,12 +1795,21 @@ function BankAndCash({
                   <th className="px-3 py-2.5 font-semibold text-[#42536c] dark:text-[#d4deed]">
                     {getMonthLabel(monthIndex, t)}
                   </th>
+                  <td className="px-3 py-2.5 font-semibold text-[#344761] tabular-nums dark:text-[#e1e8f4]">
+                    {formatMoney(recon.months[monthIndex]?.collection ?? 0)}
+                  </td>
                   <td className="px-3 py-1.5">
                     <BankTableValue
                       label={`${getMonthLabel(monthIndex, t)} ${t("common.bankDeposit")}`}
                       value={bank?.deposit ?? null}
                       disabled={!canEdit}
-                      onEdit={() => onEdit("bank-deposit", monthIndex, bank?.deposit ?? null)}
+                      onEdit={() =>
+                        onEdit(
+                          "bank-deposit",
+                          monthIndex,
+                          bank?.deposit ?? null
+                        )
+                      }
                     />
                   </td>
                   <td className="px-3 py-1.5">
@@ -1225,11 +1825,25 @@ function BankAndCash({
                       label={`${getMonthLabel(monthIndex, t)} ${t("common.chequeWithdrawal")}`}
                       value={cheque}
                       disabled={!canEdit}
-                      onEdit={() => onEdit("cheque-withdrawal", monthIndex, cheque)}
+                      onEdit={() =>
+                        onEdit("cheque-withdrawal", monthIndex, cheque)
+                      }
                     />
                   </td>
-                  <td className="px-3 py-2.5 font-semibold text-[#344761] dark:text-[#e1e8f4]">
-                    {formatMoney(bank?.calculatedBalance ?? null)}
+                  <td
+                    className={`px-3 py-2.5 font-bold tabular-nums ${
+                      (recon.months[monthIndex]?.difference ?? 0) !== 0
+                        ? "bg-rose-50 text-rose-700 dark:bg-rose-400/10 dark:text-rose-300"
+                        : "text-emerald-700 dark:text-emerald-300"
+                    }`}
+                  >
+                    {formatMoney(recon.months[monthIndex]?.difference ?? 0)}
+                  </td>
+                  <td className="px-3 py-2.5 text-[#718098] tabular-nums dark:text-[#a7b3c8]">
+                    {formatMoney(recon.months[monthIndex]?.bankOpening ?? 0)}
+                  </td>
+                  <td className="px-3 py-2.5 font-bold text-[#344761] tabular-nums dark:text-[#e1e8f4]">
+                    {formatMoney(recon.months[monthIndex]?.bankClosing ?? 0)}
                   </td>
                 </tr>
               )
@@ -1277,7 +1891,9 @@ function BankAndCash({
                   <th className="px-2 py-2">{t("common.withdrawal")}</th>
                   <th className="px-2 py-2">{t("common.balance")}</th>
                   <th className="px-2 py-2">{t("common.deposit")}</th>
-                  <th className="px-2 py-2">{t("shamiti.bank.runningTotal")}</th>
+                  <th className="px-2 py-2">
+                    {t("shamiti.bank.runningTotal")}
+                  </th>
                   <th className="px-2 py-2">{t("common.remarks")}</th>
                 </tr>
               </thead>
@@ -1289,11 +1905,15 @@ function BankAndCash({
                   >
                     <td className="px-2 py-2">{row.sourceRow}</td>
                     <td className="px-2 py-2">{row.date ?? "—"}</td>
-                    <td className="px-2 py-2">{formatMoney(row.openingBalance)}</td>
+                    <td className="px-2 py-2">
+                      {formatMoney(row.openingBalance)}
+                    </td>
                     <td className="px-2 py-2">{formatMoney(row.withdrawal)}</td>
                     <td className="px-2 py-2">{formatMoney(row.balance)}</td>
                     <td className="px-2 py-2">{formatMoney(row.deposit)}</td>
-                    <td className="px-2 py-2">{formatMoney(row.runningTotal)}</td>
+                    <td className="px-2 py-2">
+                      {formatMoney(row.runningTotal)}
+                    </td>
                     <td className="px-2 py-2">{row.remarks ?? "—"}</td>
                   </tr>
                 ))}
@@ -1329,7 +1949,7 @@ function BankTableValue({
 }) {
   return (
     <div className="flex min-w-[150px] items-center justify-between gap-2">
-      <span className="whitespace-nowrap font-medium text-[#344761] dark:text-[#e1e8f4]">
+      <span className="font-medium whitespace-nowrap text-[#344761] dark:text-[#e1e8f4]">
         {formatMoney(value)}
       </span>
       <EditButton label={label} disabled={disabled} onClick={onEdit} />
@@ -1349,17 +1969,22 @@ function FinanceMiniCard({
   tone: "emerald" | "violet" | "rose" | "amber"
 }) {
   const styles = {
-    emerald: "bg-emerald-50 text-emerald-900 dark:bg-emerald-400/[0.08] dark:text-emerald-100",
-    violet: "bg-violet-50 text-violet-900 dark:bg-violet-400/[0.08] dark:text-violet-100",
+    emerald:
+      "bg-emerald-50 text-emerald-900 dark:bg-emerald-400/[0.08] dark:text-emerald-100",
+    violet:
+      "bg-violet-50 text-violet-900 dark:bg-violet-400/[0.08] dark:text-violet-100",
     rose: "bg-rose-50 text-rose-900 dark:bg-rose-400/[0.08] dark:text-rose-100",
-    amber: "bg-amber-50 text-amber-950 dark:bg-amber-400/[0.08] dark:text-amber-100",
+    amber:
+      "bg-amber-50 text-amber-950 dark:bg-amber-400/[0.08] dark:text-amber-100",
   }
 
   return (
     <div className={`min-w-0 rounded-[16px] p-3 ${styles[tone]}`}>
       <p className="text-[10px] font-semibold opacity-70">{label}</p>
-      <p className="mt-1 break-words text-sm font-bold">{value}</p>
-      {note ? <p className="mt-1 truncate text-[9px] opacity-70">{note}</p> : null}
+      <p className="mt-1 text-lg font-bold break-words tabular-nums">{value}</p>
+      {note ? (
+        <p className="mt-1 truncate text-[9px] opacity-70">{note}</p>
+      ) : null}
     </div>
   )
 }
@@ -1379,7 +2004,7 @@ function TransactionHistory({ data }: { data: ShamitiData }) {
               transactions.length === 1
                 ? "shamiti.history.oneEntry"
                 : "shamiti.history.manyEntries",
-              { count: transactions.length },
+              { count: transactions.length }
             )
       }
     >
@@ -1392,7 +2017,7 @@ function TransactionHistory({ data }: { data: ShamitiData }) {
         <ul className="divide-y divide-[#e9eef5] dark:divide-[#2d3b53]">
           {transactions.map((entry) => {
             const member = data.records.find(
-              (record) => record.id === entry.memberId,
+              (record) => record.id === entry.memberId
             )
             const Icon = kindIcons[entry.kind]
             return (
@@ -1406,21 +2031,40 @@ function TransactionHistory({ data }: { data: ShamitiData }) {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-xs font-bold text-[#354861] dark:text-[#e1e8f4]">
                     {t(kindLabelKeys[entry.kind])} ·{" "}
-                    {t(entry.mode === "add" ? "shamiti.history.added" : "shamiti.history.edited")}
+                    {t(
+                      entry.mode === "add"
+                        ? "shamiti.history.added"
+                        : "shamiti.history.edited"
+                    )}
                   </span>
                   <span className="mt-1 block truncate text-[10px] text-[#718098] dark:text-[#a7b3c8]">
                     {member
-                      ? `${member.name} · ${t("shamiti.share", { serial: member.serial })} · ${t("shamiti.record", { row: member.sourceRow })}`
+                      ? `${member.name} · ${sText(locale, "shareNo", { serial: member.serial })}`
                       : t("shamiti.history.bankCashRecord")}
                     {entry.monthIndex === null
                       ? ""
                       : ` · ${getMonthLabel(entry.monthIndex, t)}`}
+                    {entry.method
+                      ? ` · ${sText(
+                          locale,
+                          entry.method === "cash"
+                            ? "methodCash"
+                            : entry.method === "bank"
+                              ? "methodBank"
+                              : "methodMobile"
+                        )}`
+                      : ""}
+                    {entry.paymentDate ? ` · ${entry.paymentDate}` : ""}
+                    {entry.note ? ` · ${entry.note}` : ""}
                   </span>
                   <span className="mt-1 block text-[9px] text-[#8b99ae] dark:text-[#8795aa]">
-                    {new Intl.DateTimeFormat(locale === "bn" ? "bn-BD" : "en-BD", {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                    }).format(new Date(entry.createdAt))}
+                    {new Intl.DateTimeFormat(
+                      locale === "bn" ? "bn-BD" : "en-BD",
+                      {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      }
+                    ).format(new Date(entry.createdAt))}
                   </span>
                 </span>
                 <span className="shrink-0 text-right">
@@ -1445,7 +2089,7 @@ export default function ShamitiWorkspace({
 }: {
   initialData: ShamitiData
 }) {
-  const { t } = useLanguage()
+  const { locale, t } = useLanguage()
   const toast = useToast()
   const [data, setData] = useState(initialData)
   const [loaded, setLoaded] = useState(false)
@@ -1456,12 +2100,18 @@ export default function ShamitiWorkspace({
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [memberOpen, setMemberOpen] = useState(false)
   const [showAllMembers, setShowAllMembers] = useState(false)
+  const [dueMonth, setDueMonth] = useState(() => new Date().getMonth())
+  const [expandedPeople, setExpandedPeople] = useState<ReadonlySet<string>>(
+    new Set()
+  )
   const [draft, setDraft] = useState<EntryDraft | null>(null)
   const [returnToMember, setReturnToMember] = useState(false)
   const [busy, setBusy] = useState(false)
   const [transferBusy, setTransferBusy] = useState(false)
   const [transferError, setTransferError] = useState<string | null>(null)
-  const [pendingRestore, setPendingRestore] = useState<PendingRestore | null>(null)
+  const [pendingRestore, setPendingRestore] = useState<PendingRestore | null>(
+    null
+  )
   const restoreInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -1472,7 +2122,7 @@ export default function ShamitiWorkspace({
       setLoadError(
         error instanceof Error
           ? error.message
-          : "Saved Shamiti data could not be loaded.",
+          : "Saved Shamiti data could not be loaded."
       )
       toast.error(t("toast.storageReadFailed"))
     } finally {
@@ -1483,22 +2133,30 @@ export default function ShamitiWorkspace({
   const summary = useMemo(() => calculateSummary(data), [data])
   const discrepancies = useMemo(
     () => getWorkbookDiscrepancies(data, summary),
-    [data, summary],
+    [data, summary]
   )
-  const filteredRecords = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase()
-    return query
-      ? data.records.filter((record) =>
-          record.name.toLocaleLowerCase().includes(query),
+  const dashboard = useMemo(
+    () => buildDueDashboard(data, dueMonth),
+    [data, dueMonth]
+  )
+  const expectedMonthly = dashboard.expected?.amount ?? 0
+  const filteredPeople = useMemo(() => {
+    const query = normalizePersonName(search)
+    if (!query) return dashboard.people
+    return dashboard.people.filter(
+      (person) =>
+        person.key.includes(query) ||
+        person.shares.some((share) =>
+          String(share.record.serial).includes(query)
         )
-      : data.records
-  }, [data.records, search])
+    )
+  }, [dashboard.people, search])
   const selectedRecord =
     data.records.find((record) => record.id === selectedId) ?? null
-  const visibleRecords =
+  const visiblePeople =
     search.trim() || showAllMembers
-      ? filteredRecords
-      : filteredRecords.slice(0, 4)
+      ? filteredPeople
+      : filteredPeople.slice(0, 6)
   const canEdit = loaded && loadError === null
   const overlayOpen = memberOpen || draft !== null
 
@@ -1520,18 +2178,46 @@ export default function ShamitiWorkspace({
     monthIndex: number | null = null,
     mode: EntryMode = "add",
     currentValue: number | null = null,
-    reopenMember = false,
+    reopenMember = false
   ) {
     setNotice(null)
     setSaveError(null)
     setReturnToMember(reopenMember)
     setMemberOpen(false)
+    const effectiveMonth = monthIndex ?? new Date().getMonth()
+    const lastMethod =
+      [...data.transactionHistory].reverse().find((entry) => entry.method)
+        ?.method ??
+      (typeof window !== "undefined"
+        ? (window.localStorage.getItem(LAST_METHOD_KEY) as PaymentMethod | null)
+        : null)
+    const memberRecord = data.records.find((record) => record.id === memberId)
+    const suggested =
+      kind === "installment" && mode === "add" && memberRecord
+        ? Math.max(
+            0,
+            expectedMonthly - (memberRecord.installments[effectiveMonth] ?? 0)
+          )
+        : 0
     setDraft({
       kind,
       memberId,
-      monthIndex,
+      monthIndex: effectiveMonth,
       mode,
-      amount: mode === "replace" ? formatMoneyInput(currentValue) : "",
+      amount:
+        mode === "replace"
+          ? formatMoneyInput(currentValue)
+          : suggested > 0
+            ? formatMoneyInput(suggested)
+            : "",
+      amountTouched: mode === "replace",
+      paymentDate: dateStamp(),
+      method:
+        lastMethod === "bank" || lastMethod === "mobile" ? lastMethod : "cash",
+      note: "",
+      split: false,
+      splitMode: "due",
+      duplicateConfirmed: false,
     })
   }
 
@@ -1553,20 +2239,76 @@ export default function ShamitiWorkspace({
     setSaveError(null)
     setNotice(null)
     try {
-      const command: EntryCommand = {
-        id: `shamiti-${crypto.randomUUID()}`,
+      const amount = parseMoneyInput(draft.amount)
+      const baseCommand = {
         kind: draft.kind,
         mode: draft.mode,
-        memberId: draft.kind === "acc" || draft.memberId ? draft.memberId : null,
-        monthIndex: draft.kind === "acc" ? null : draft.monthIndex,
-        value: parseMoneyInput(draft.amount),
+        monthIndex: draft.monthIndex,
         createdAt: new Date().toISOString(),
+        paymentDate: draft.paymentDate || null,
+        method: draft.method,
+        note: draft.note.trim() || null,
       }
-      const nextData = applyEntry(data, command)
+      let nextData: ShamitiData
+      const selected = data.records.find(
+        (record) => record.id === draft.memberId
+      )
+      if (
+        draft.split &&
+        draft.kind === "installment" &&
+        draft.mode === "add" &&
+        selected &&
+        draft.monthIndex !== null
+      ) {
+        // One payment split across this person's shares; each share
+        // record is updated separately, nothing is merged.
+        const personShares = data.records.filter(
+          (record) =>
+            normalizePersonName(record.name) ===
+            normalizePersonName(selected.name)
+        )
+        const allocations = allocateSplit(
+          amount,
+          personShares.map((record) => ({
+            id: record.id,
+            due: Math.max(
+              0,
+              expectedMonthly -
+                (record.installments[draft.monthIndex ?? 0] ?? 0)
+            ),
+          })),
+          draft.splitMode
+        )
+        nextData = data
+        for (const allocation of allocations) {
+          if (allocation.amount <= 0) continue
+          nextData = applyEntry(nextData, {
+            ...baseCommand,
+            id: `shamiti-${crypto.randomUUID()}`,
+            memberId: allocation.id,
+            value: allocation.amount,
+          })
+        }
+      } else {
+        const command: EntryCommand = {
+          ...baseCommand,
+          id: `shamiti-${crypto.randomUUID()}`,
+          memberId: draft.memberId,
+          value: amount,
+        }
+        nextData = applyEntry(data, command)
+      }
       saveShamitiData(window.localStorage, nextData)
+      try {
+        window.localStorage.setItem(LAST_METHOD_KEY, draft.method)
+      } catch {
+        // Remembering the last method is only a convenience.
+      }
       setData(nextData)
       setNotice({ type: "entry", entryKind: draft.kind })
-      toast.success(draft.mode === "replace" ? t("toast.updated") : t("toast.saved"))
+      toast.success(
+        draft.mode === "replace" ? t("toast.updated") : t("toast.saved")
+      )
       setDraft(null)
       if (returnToMember) {
         setMemberOpen(true)
@@ -1574,7 +2316,7 @@ export default function ShamitiWorkspace({
       setReturnToMember(false)
     } catch (error) {
       setSaveError(
-        error instanceof Error ? error.message : "The entry could not be saved.",
+        error instanceof Error ? error.message : "The entry could not be saved."
       )
       toast.error(t("toast.saveFailed"), {
         description: error instanceof Error ? error.message : undefined,
@@ -1587,6 +2329,15 @@ export default function ShamitiWorkspace({
   function openMember(record: ShareRecord) {
     setSelectedId(record.id)
     setMemberOpen(true)
+  }
+
+  function takePaymentFromPerson(person: PersonGroup) {
+    const target =
+      person.shares.find((share) => share.currentMonthShortfall > 0) ??
+      person.shares[0]
+    if (!target) return
+    setSelectedId(target.record.id)
+    startEntry("installment", target.record.id, dueMonth, "add")
   }
 
   function startQuickEntry(kind: EntryKind) {
@@ -1604,13 +2355,15 @@ export default function ShamitiWorkspace({
       const fileName = `hisab360-shamiti-backup-2026-${dateStamp()}.json`
       downloadFile(
         new Blob([serialized], { type: "application/json;charset=utf-8" }),
-        fileName,
+        fileName
       )
       setNotice({ type: "backup" })
       toast.success(t("toast.backupDownloaded"))
     } catch (error) {
       setTransferError(
-        error instanceof Error ? error.message : "The backup could not be downloaded.",
+        error instanceof Error
+          ? error.message
+          : "The backup could not be downloaded."
       )
       toast.error(t("toast.backupDownloadFailed"))
     } finally {
@@ -1619,7 +2372,7 @@ export default function ShamitiWorkspace({
   }
 
   async function handleBackupSelection(
-    event: ChangeEvent<HTMLInputElement>,
+    event: ChangeEvent<HTMLInputElement>
   ): Promise<void> {
     const input = event.currentTarget
     const file = input.files?.[0]
@@ -1649,7 +2402,7 @@ export default function ShamitiWorkspace({
       setTransferError(
         error instanceof Error
           ? error.message
-          : "The selected backup could not be read.",
+          : "The selected backup could not be read."
       )
       toast.error(t("toast.restoreFailed"))
     } finally {
@@ -1679,18 +2432,18 @@ export default function ShamitiWorkspace({
         beforeRestoreBackup = serializeShamitiBackup(
           currentData,
           initialData,
-          exportedAt,
+          exportedAt
         )
         beforeRestoreFileName = `hisab360-shamiti-pre-restore-backup-2026-${dateStamp(restoreTime)}.json`
       } catch {
         if (currentRawValue === null) {
           throw new Error(
-            "Current Shamiti data could not be read, so restore was cancelled.",
+            "Current Shamiti data could not be read, so restore was cancelled."
           )
         }
         beforeRestoreBackup = serializeRawStorageSnapshot(
           currentRawValue,
-          exportedAt,
+          exportedAt
         )
         beforeRestoreFileName = `hisab360-shamiti-pre-restore-raw-2026-${dateStamp(restoreTime)}.json`
       }
@@ -1699,14 +2452,14 @@ export default function ShamitiWorkspace({
         new Blob([beforeRestoreBackup], {
           type: "application/json;charset=utf-8",
         }),
-        beforeRestoreFileName,
+        beforeRestoreFileName
       )
 
       const restoredData = restoreShamitiBackup(
         storage,
         pendingRestore.serialized,
         initialData,
-        currentRawValue,
+        currentRawValue
       )
       setData(restoredData)
       setLoadError(null)
@@ -1715,7 +2468,9 @@ export default function ShamitiWorkspace({
       toast.success(t("toast.restoreSucceeded"))
     } catch (error) {
       setTransferError(
-        error instanceof Error ? error.message : "The backup could not be restored.",
+        error instanceof Error
+          ? error.message
+          : "The backup could not be restored."
       )
       toast.error(t("toast.restoreFailed"))
     } finally {
@@ -1737,7 +2492,7 @@ export default function ShamitiWorkspace({
       new Uint8Array(workbookBuffer).set(workbook)
       downloadFile(
         new Blob([workbookBuffer], { type: SHAMITI_EXCEL_MIME }),
-        `hisab360-shamiti-2026-${dateStamp()}.xlsx`,
+        `hisab360-shamiti-2026-${dateStamp()}.xlsx`
       )
       setNotice({ type: "excel" })
       toast.success(t("toast.exported"))
@@ -1745,7 +2500,7 @@ export default function ShamitiWorkspace({
       setTransferError(
         error instanceof Error
           ? error.message
-          : "The Excel workbook could not be exported.",
+          : "The Excel workbook could not be exported."
       )
       toast.error(t("toast.exportFailed"))
     } finally {
@@ -1758,6 +2513,8 @@ export default function ShamitiWorkspace({
       <MemberSheet
         key={selectedRecord.id}
         record={selectedRecord}
+        data={data}
+        expectedMonthly={expectedMonthly}
         canEdit={canEdit}
         onClose={() => setMemberOpen(false)}
         onEdit={(kind, monthIndex, value) =>
@@ -1765,9 +2522,21 @@ export default function ShamitiWorkspace({
             kind,
             selectedRecord.id,
             monthIndex,
-            "replace",
+            // ACC month cell = add new ACC for that month;
+            // other cells edit (replace) the recorded value.
+            kind === "acc" && value === null ? "add" : "replace",
             value,
-            true,
+            true
+          )
+        }
+        onTakePayment={() =>
+          startEntry(
+            "installment",
+            selectedRecord.id,
+            new Date().getMonth(),
+            "add",
+            null,
+            true
           )
         }
       />
@@ -1777,7 +2546,7 @@ export default function ShamitiWorkspace({
     <div className={`min-h-svh ${colors.page}`}>
       <Sidebar />
       <main className="min-h-svh pb-32 lg:ml-64 lg:pb-12">
-        <div className="mx-auto w-full max-w-[1320px] px-4 pb-8 pt-4 sm:px-7 sm:pt-6 lg:px-10 lg:pt-8">
+        <div className="mx-auto w-full max-w-[1320px] overflow-x-clip px-4 pt-4 pb-8 sm:px-7 sm:pt-6 lg:px-10 lg:pt-8">
           <header className="mb-6 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 lg:hidden">
               <Brand />
@@ -1791,7 +2560,7 @@ export default function ShamitiWorkspace({
               </h1>
             </div>
             <div className="ml-auto flex items-center gap-2">
-              <div className="hidden items-center gap-2 rounded-full border border-[#e0e7f1] bg-white/80 px-3 py-2 text-[11px] font-semibold text-[#5d6e87] dark:border-[#293850] dark:bg-[#141f32] dark:text-[#b5c1d4] sm:flex">
+              <div className="hidden items-center gap-2 rounded-full border border-[#e0e7f1] bg-white/80 px-3 py-2 text-[11px] font-semibold text-[#5d6e87] sm:flex dark:border-[#293850] dark:bg-[#141f32] dark:text-[#b5c1d4]">
                 <CalendarDays aria-hidden="true" className="size-4" />
                 <CurrentDate />
               </div>
@@ -1818,13 +2587,11 @@ export default function ShamitiWorkspace({
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.06] px-3.5 py-3 text-[10px] font-medium text-slate-200">
-                <ShieldCheck aria-hidden="true" className="size-4 text-emerald-300" />
-                <span>
-                  {t("shamiti.status.sourceWorkbook")}
-                  <span className="mt-0.5 block text-[9px] text-slate-400">
-                    {t("shamiti.status.originalValuesProtected")}
-                  </span>
-                </span>
+                <ShieldCheck
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-emerald-300"
+                />
+                <SyncNote className="max-w-[320px] leading-5" />
               </div>
             </div>
           </section>
@@ -1834,11 +2601,20 @@ export default function ShamitiWorkspace({
               role="alert"
               className="mb-4 flex items-start gap-3 rounded-[18px] border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900 dark:border-rose-400/20 dark:bg-rose-400/[0.08] dark:text-rose-100"
             >
-              <AlertCircle aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
+              <AlertCircle
+                aria-hidden="true"
+                className="mt-0.5 size-5 shrink-0"
+              />
               <div>
-                <p className="font-bold">{t("shamiti.status.savedChangesFailed")}</p>
+                <p className="font-bold">
+                  {t("shamiti.status.savedChangesFailed")}
+                </p>
                 <p className="mt-1 text-xs leading-5">
-                  {translateShamitiError(loadError, t, "shamiti.errors.savedDataInvalid")}
+                  {translateShamitiError(
+                    loadError,
+                    t,
+                    "shamiti.errors.savedDataInvalid"
+                  )}
                 </p>
                 <p className="mt-1 text-xs leading-5">
                   {t("shamiti.status.workbookStillViewable")}
@@ -1863,7 +2639,7 @@ export default function ShamitiWorkspace({
             >
               <Check aria-hidden="true" className="size-4" />
               {notice.type === "entry"
-                ? t("shamiti.notice.entrySaved", {
+                ? sText(locale, "entrySavedCloud", {
                     kind: t(kindLabelKeys[notice.entryKind]),
                   })
                 : t(
@@ -1871,26 +2647,33 @@ export default function ShamitiWorkspace({
                       ? "shamiti.notice.backupDownloaded"
                       : notice.type === "restore"
                         ? "shamiti.notice.backupRestored"
-                        : "shamiti.notice.excelDownloaded",
+                        : "shamiti.notice.excelDownloaded"
                   )}
             </p>
           ) : null}
 
           {discrepancies.length > 0 ? (
-            <div
-              role="alert"
-              className="mb-4 rounded-[18px] border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950 dark:border-amber-400/20 dark:bg-[#2b241a] dark:text-amber-100"
-            >
-              <p className="font-bold">{t("shamiti.status.reconciliation")}</p>
+            <details className="mb-4 rounded-[18px] border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 dark:border-amber-400/20 dark:bg-[#2b241a] dark:text-amber-100">
+              <summary className="flex min-h-[44px] cursor-pointer items-center justify-between gap-2 font-bold">
+                {sText(locale, "workbookMismatch")}
+                <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
+              </summary>
+              <p className="mt-1 font-semibold">
+                {sText(locale, "adminSection")} ·{" "}
+                {t("shamiti.status.reconciliation")}
+              </p>
               <ul className="mt-2 list-inside list-disc leading-5">
                 {discrepancies.map((issue) => (
                   <li key={issue}>{translateWorkbookDiscrepancy(issue, t)}</li>
                 ))}
               </ul>
-            </div>
+            </details>
           ) : null}
 
-          <section aria-labelledby="shamiti-summary-heading" className="mb-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
+          <section
+            aria-labelledby="shamiti-summary-heading"
+            className="mb-6 grid grid-cols-2 gap-3 xl:grid-cols-4"
+          >
             <h2 id="shamiti-summary-heading" className="sr-only">
               {t("dashboard.financialSummary")}
             </h2>
@@ -1925,6 +2708,113 @@ export default function ShamitiWorkspace({
           </section>
 
           <section className={`${colors.panel} mb-6 p-4 sm:p-5`}>
+            <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+              <SectionHeading
+                icon={Clock3}
+                title={sText(locale, "dueTitle")}
+                detail={sText(locale, "dueDetail")}
+              />
+              <label className="grid gap-1 text-xs font-bold text-[#455670] dark:text-[#c1ccdd]">
+                {t("common.month")}
+                <select
+                  value={dueMonth}
+                  onChange={(event) => setDueMonth(Number(event.target.value))}
+                  className={`${colors.input} h-12 w-44 text-base`}
+                >
+                  {MONTHS.map((month, monthIndex) => (
+                    <option key={month} value={monthIndex}>
+                      {getMonthLabel(monthIndex, t)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="mb-4 grid grid-cols-3 gap-2.5">
+              <div className="min-w-0 rounded-[16px] bg-rose-50 p-3 text-rose-950 dark:bg-rose-400/[0.08] dark:text-rose-100">
+                <p className="text-xs font-semibold opacity-70">
+                  {sText(locale, "notPaidCount")}
+                </p>
+                <p className="mt-1 text-2xl font-bold tabular-nums">
+                  {sText(locale, "peopleUnit", {
+                    count: dashboard.notPaidThisMonth.length,
+                  })}
+                </p>
+              </div>
+              <div className="min-w-0 rounded-[16px] bg-amber-50 p-3 text-amber-950 dark:bg-amber-400/[0.08] dark:text-amber-100">
+                <p className="text-xs font-semibold opacity-70">
+                  {sText(locale, "thisMonthShort")}
+                </p>
+                <p className="mt-1 text-xl font-bold break-words tabular-nums sm:text-2xl">
+                  {formatMoney(dashboard.totalCurrentMonthShortfall)}
+                </p>
+              </div>
+              <div className="min-w-0 rounded-[16px] bg-violet-50 p-3 text-violet-950 dark:bg-violet-400/[0.08] dark:text-violet-100">
+                <p className="text-xs font-semibold opacity-70">
+                  {sText(locale, "totalDue")}
+                </p>
+                <p className="mt-1 text-xl font-bold break-words tabular-nums sm:text-2xl">
+                  {formatMoney(dashboard.totalDue)}
+                </p>
+              </div>
+            </div>
+
+            {dashboard.expected ? (
+              <p className="mb-4 rounded-xl bg-slate-50 px-3 py-2.5 text-xs leading-5 text-[#5b6b82] dark:bg-white/[0.04] dark:text-[#bdc8da]">
+                {sText(locale, "expectedAssumption", {
+                  amount: formatMoney(dashboard.expected.amount),
+                  sample: dashboard.expected.sampleCount,
+                  total: dashboard.expected.totalPositive,
+                })}
+              </p>
+            ) : null}
+
+            {dashboard.notPaidThisMonth.length === 0 ? (
+              <p className="rounded-xl bg-emerald-50 px-3 py-3 text-sm font-bold text-emerald-900 dark:bg-emerald-400/[0.08] dark:text-emerald-100">
+                {sText(locale, "allPaid")}
+              </p>
+            ) : (
+              <ul className="grid gap-2">
+                {dashboard.notPaidThisMonth.map((person) => (
+                  <li
+                    key={person.key}
+                    className="flex min-w-0 flex-wrap items-center gap-3 rounded-[15px] border border-rose-100 bg-rose-50/60 px-3 py-2.5 dark:border-rose-400/15 dark:bg-rose-400/[0.05]"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[15px] font-bold text-[#1d2c43] dark:text-white">
+                        {person.name}
+                      </span>
+                      <span className="block text-xs font-semibold text-[#75849b] dark:text-[#a8b4c8]">
+                        {person.totalShares === 1
+                          ? sText(locale, "oneShare")
+                          : sText(locale, "sharesUnit", {
+                              count: person.totalShares,
+                            })}
+                        {" · "}
+                        {sText(locale, "dueUpto", {
+                          month: getMonthLabel(dueMonth, t),
+                        })}{" "}
+                        {formatMoney(person.totalDue)}
+                      </span>
+                    </span>
+                    <span className="text-lg font-bold text-rose-700 tabular-nums dark:text-rose-300">
+                      {formatMoney(person.currentMonthShortfall)}
+                    </span>
+                    <Button
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => takePaymentFromPerson(person)}
+                      className="h-11 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-[#06251c]"
+                    >
+                      {sText(locale, "takeMoney")}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className={`${colors.panel} mb-6 p-4 sm:p-5`}>
             <div className="mb-3 flex items-center justify-between gap-3">
               <div>
                 <h2 className={colors.heading}>{t("shamiti.actions.title")}</h2>
@@ -1932,7 +2822,10 @@ export default function ShamitiWorkspace({
                   {t("shamiti.actions.prompt")}
                 </p>
               </div>
-              <Plus aria-hidden="true" className="size-5 text-emerald-600 dark:text-emerald-300" />
+              <Plus
+                aria-hidden="true"
+                className="size-5 text-emerald-600 dark:text-emerald-300"
+              />
             </div>
             <div className="grid gap-2.5 sm:grid-cols-3 sm:gap-3">
               <ActionCard
@@ -1968,57 +2861,83 @@ export default function ShamitiWorkspace({
                 <SectionHeading
                   icon={UsersRound}
                   title={t("shamiti.members.title")}
-                  detail={t("shamiti.members.count", { count: filteredRecords.length })}
+                  detail={sText(locale, "membersGrouped", {
+                    people: filteredPeople.length,
+                    shares: filteredPeople.reduce(
+                      (sum, person) => sum + person.totalShares,
+                      0
+                    ),
+                  })}
                 />
               </div>
-              <span className="rounded-full bg-violet-50 px-3 py-1.5 text-[10px] font-bold text-violet-800 dark:bg-violet-400/10 dark:text-violet-200">
-                {t("shamiti.members.duplicates")}
+              <span className="rounded-full bg-violet-50 px-3 py-1.5 text-[11px] font-bold text-violet-800 dark:bg-violet-400/10 dark:text-violet-200">
+                {sText(locale, "totalDue")}: {formatMoney(dashboard.totalDue)}
               </span>
             </div>
 
-            <label className="mb-4 flex h-12 items-center gap-2.5 rounded-[15px] border border-[#dce4ef] bg-[#f8faff] px-3.5 transition-colors focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/15 dark:border-[#33425b] dark:bg-[#101a2b] dark:focus-within:border-emerald-400">
-              <Search aria-hidden="true" className="size-[18px] shrink-0 text-[#7d8ca2] dark:text-[#a6b3c9]" />
-              <span className="sr-only">{t("shamiti.members.searchLabel")}</span>
+            <label className="mb-4 flex h-14 items-center gap-2.5 rounded-[15px] border border-[#dce4ef] bg-[#f8faff] px-3.5 transition-colors focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/15 dark:border-[#33425b] dark:bg-[#101a2b] dark:focus-within:border-emerald-400">
+              <Search
+                aria-hidden="true"
+                className="size-[18px] shrink-0 text-[#7d8ca2] dark:text-[#a6b3c9]"
+              />
+              <span className="sr-only">
+                {t("shamiti.members.searchLabel")}
+              </span>
               <input
                 type="search"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder={t("shamiti.members.searchPlaceholder")}
-                className="h-full min-w-0 flex-1 bg-transparent text-sm font-medium text-[#263750] outline-none placeholder:text-[#91a0b4] dark:text-white dark:placeholder:text-[#8190a7]"
+                placeholder={sText(locale, "searchPerson")}
+                className="h-full min-w-0 flex-1 bg-transparent text-base font-medium text-[#263750] outline-none placeholder:text-[#91a0b4] dark:text-white dark:placeholder:text-[#8190a7]"
               />
               <span className="hidden text-[10px] font-semibold text-[#8b99ae] sm:inline">
-                {t("shamiti.members.recordsCount", { count: filteredRecords.length })}
+                {sText(locale, "peopleUnit", { count: filteredPeople.length })}
               </span>
             </label>
 
-            {visibleRecords.length === 0 ? (
+            {visiblePeople.length === 0 ? (
               <EmptyState
                 title={t("shamiti.members.noneFound")}
                 detail={t("shamiti.members.tryAnother")}
               />
             ) : (
-              <ul className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
-                {visibleRecords.map((record, index) => (
-                  <MemberCard
-                    key={record.id}
-                    record={record}
+              <ul className="grid gap-2.5 xl:grid-cols-2">
+                {visiblePeople.map((person, index) => (
+                  <PersonCard
+                    key={person.key}
+                    person={person}
                     index={index}
-                    onOpen={() => openMember(record)}
+                    expanded={expandedPeople.has(person.key)}
+                    onToggle={() =>
+                      setExpandedPeople((current) => {
+                        const next = new Set(current)
+                        if (next.has(person.key)) {
+                          next.delete(person.key)
+                        } else {
+                          next.add(person.key)
+                        }
+                        return next
+                      })
+                    }
+                    onOpenShare={openMember}
+                    onTakePayment={takePaymentFromPerson}
                   />
                 ))}
               </ul>
             )}
 
-            {!search.trim() && filteredRecords.length > 4 ? (
+            {!search.trim() && filteredPeople.length > 6 ? (
               <Button
                 type="button"
                 variant="ghost"
-                className="mt-3 h-11 w-full rounded-xl text-xs font-bold text-emerald-800 hover:bg-emerald-50 dark:text-emerald-200 dark:hover:bg-emerald-400/[0.08]"
+                className="mt-3 h-12 w-full rounded-xl text-sm font-bold text-emerald-800 hover:bg-emerald-50 dark:text-emerald-200 dark:hover:bg-emerald-400/[0.08]"
                 onClick={() => setShowAllMembers((current) => !current)}
               >
                 {showAllMembers
                   ? t("shamiti.members.showFewer")
-                  : t("shamiti.members.viewAll", { count: filteredRecords.length })}
+                  : t("shamiti.members.viewAll", {
+                      count: filteredPeople.length,
+                    })}
                 <ChevronDown
                   aria-hidden="true"
                   className={`size-4 transition-transform ${showAllMembers ? "rotate-180" : ""}`}
@@ -2046,9 +2965,7 @@ export default function ShamitiWorkspace({
               title={t("shamiti.protection.title")}
               detail={t("shamiti.protection.detail")}
             >
-              <p className={colors.muted}>
-                {t("shamiti.protection.description")}
-              </p>
+              <p className={colors.muted}>{sText(locale, "backupCloudNote")}</p>
               <div className="mt-4 grid gap-2.5 sm:grid-cols-3">
                 <Button
                   type="button"
@@ -2058,7 +2975,10 @@ export default function ShamitiWorkspace({
                   className="h-12 min-w-0 justify-start gap-2 rounded-xl border-emerald-200 bg-emerald-50/70 px-3 text-xs font-bold whitespace-normal text-emerald-900 hover:bg-emerald-100 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08] dark:text-emerald-100 dark:hover:bg-emerald-400/[0.14]"
                 >
                   {transferBusy ? (
-                    <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+                    <LoaderCircle
+                      aria-hidden="true"
+                      className="size-4 animate-spin"
+                    />
                   ) : (
                     <Download aria-hidden="true" className="size-4" />
                   )}
@@ -2098,7 +3018,11 @@ export default function ShamitiWorkspace({
                   role="alert"
                   className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-200"
                 >
-                  {translateShamitiError(transferError, t, "shamiti.errors.backupTransferFailed")}
+                  {translateShamitiError(
+                    transferError,
+                    t,
+                    "shamiti.errors.backupTransferFailed"
+                  )}
                 </p>
               ) : null}
             </Disclosure>
@@ -2107,10 +3031,11 @@ export default function ShamitiWorkspace({
           <footer className="mt-5">
             <details className="rounded-[17px] border border-[#dfe6f0] bg-white/65 px-4 py-3 text-[10px] dark:border-[#293850] dark:bg-[#141f32]/70">
               <summary className="flex cursor-pointer items-center justify-between gap-2 font-bold text-[#64748b] dark:text-[#afbdd1]">
+                {sText(locale, "adminSection")} ·{" "}
                 {t("shamiti.protection.sourceDetails")}
                 <FileSpreadsheet aria-hidden="true" className="size-4" />
               </summary>
-              <p className="mt-2 break-all leading-5 text-[#75849b] dark:text-[#9eabc0]">
+              <p className="mt-2 leading-5 break-all text-[#75849b] dark:text-[#9eabc0]">
                 {data.sourceWorkbook}
                 <br />
                 {t("shamiti.protection.worksheet")}
@@ -2118,15 +3043,18 @@ export default function ShamitiWorkspace({
                 SHA-256: {data.sourceSha256}
               </p>
               <p className="mt-2 flex items-center gap-1.5 text-[#75849b] dark:text-[#9eabc0]">
-                <ShieldCheck aria-hidden="true" className="size-3.5 text-emerald-600 dark:text-emerald-300" />
-                {t("shamiti.protection.sourceWriteProtection")}
+                <ShieldCheck
+                  aria-hidden="true"
+                  className="size-3.5 text-emerald-600 dark:text-emerald-300"
+                />
+                {sText(locale, "sourceAdminNote")}
               </p>
             </details>
           </footer>
         </div>
       </main>
 
-      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#dfe6f0] bg-[#f7f9fd]/95 px-2 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-22px_rgba(15,35,67,0.6)] backdrop-blur dark:border-[#28364d] dark:bg-[#101a2b]/95 lg:hidden">
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#dfe6f0] bg-[#f7f9fd]/95 px-2 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_-22px_rgba(15,35,67,0.6)] backdrop-blur lg:hidden dark:border-[#28364d] dark:bg-[#101a2b]/95">
         <PrimaryNavigation active="Shamiti" mobile />
       </div>
 
@@ -2134,11 +3062,16 @@ export default function ShamitiWorkspace({
       {draft ? (
         <EntrySheet
           draft={draft}
-          members={data.records}
+          data={data}
+          expectedMonthly={expectedMonthly}
           busy={busy}
           error={
             saveError
-              ? translateShamitiError(saveError, t, "shamiti.errors.entryFailed")
+              ? translateShamitiError(
+                  saveError,
+                  t,
+                  "shamiti.errors.entryFailed"
+                )
               : null
           }
           onDraftChange={(nextDraft) => {
@@ -2156,7 +3089,7 @@ export default function ShamitiWorkspace({
             aria-modal="true"
             aria-labelledby="shamiti-restore-title"
             aria-describedby="shamiti-restore-description"
-            className="w-full max-w-md rounded-t-[26px] border border-[#dce4ef] bg-white p-5 shadow-2xl dark:border-[#33425b] dark:bg-[#141f32] sm:rounded-[26px]"
+            className="w-full max-w-md rounded-t-[26px] border border-[#dce4ef] bg-white p-5 shadow-2xl sm:rounded-[26px] dark:border-[#33425b] dark:bg-[#141f32]"
           >
             <div className="flex items-start gap-3">
               <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-200">
@@ -2171,9 +3104,9 @@ export default function ShamitiWorkspace({
                 </h2>
                 <p
                   id="shamiti-restore-description"
-                  className="mt-1 break-all text-xs leading-5 text-[#718098] dark:text-[#a7b3c8]"
+                  className="mt-1 text-xs leading-5 break-all text-[#718098] dark:text-[#a7b3c8]"
                 >
-                  {t("shamiti.restore.confirmDescription", {
+                  {sText(locale, "restoreConfirm", {
                     fileName: pendingRestore.fileName,
                   })}
                 </p>
@@ -2184,7 +3117,11 @@ export default function ShamitiWorkspace({
                 role="alert"
                 className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-200"
               >
-                {translateShamitiError(transferError, t, "shamiti.errors.backupRestoreFailed")}
+                {translateShamitiError(
+                  transferError,
+                  t,
+                  "shamiti.errors.backupRestoreFailed"
+                )}
               </p>
             ) : null}
             <div className="mt-5 grid grid-cols-2 gap-2.5">
@@ -2208,7 +3145,10 @@ export default function ShamitiWorkspace({
                 className="h-12 rounded-xl bg-rose-700 text-sm font-bold text-white hover:bg-rose-800"
               >
                 {transferBusy ? (
-                  <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
+                  <LoaderCircle
+                    aria-hidden="true"
+                    className="size-4 animate-spin"
+                  />
                 ) : (
                   t("shamiti.restore.confirm")
                 )}

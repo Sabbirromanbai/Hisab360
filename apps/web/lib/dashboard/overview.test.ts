@@ -76,3 +76,7 @@ test("overview formats real BDT values", () => {
   assert.equal(formatOverviewMoney(125050, "en"), "৳ 1,250.50")
   assert.equal(formatOverviewMoney(125050, "bn"), "৳ ১,২৫০.৫০")
 })
+
+test("overview money keeps the minus sign on a negative balance", () => {
+  assert.equal(formatOverviewMoney(-15000, "en"), "−৳ 150.00")
+})

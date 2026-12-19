@@ -18,6 +18,7 @@ import {
   Banknote,
   CalendarDays,
   ChartNoAxesCombined,
+  Cloud,
   CreditCard,
   Download,
   LayoutDashboard,
@@ -46,6 +47,8 @@ import ThemeToggle from "@/components/theme-toggle"
 import { tradingErrorMessages } from "@/lib/i18n/trading-messages"
 import { useLanguage } from "@/components/language-provider"
 import { useToast } from "@/components/toast-provider"
+import { useSync } from "@/components/sync-provider"
+import { isFutureTradingDate } from "@/lib/trading/dates"
 import { TradingError, type TradingErrorCode } from "@/lib/trading/errors"
 import {
   calculateStock,
@@ -282,6 +285,8 @@ function InputField({
   type = "text",
   placeholder,
   min,
+  max,
+  warning,
   step,
   disabled = false,
   required = true,
@@ -293,6 +298,8 @@ function InputField({
   type?: "text" | "number" | "date" | "email" | "tel"
   placeholder?: string
   min?: string
+  max?: string
+  warning?: ReactNode
   step?: string
   disabled?: boolean
   required?: boolean
@@ -309,12 +316,15 @@ function InputField({
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         min={min}
+        max={max}
+        aria-invalid={warning ? true : undefined}
         step={step}
         disabled={disabled}
         required={required}
         inputMode={inputMode}
-        className="h-12 w-full rounded-xl border border-[#dce4ef] bg-white px-3 text-sm text-[#203049] outline-none transition-colors placeholder:text-[#94a1b5] focus-visible:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500/20 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400 dark:border-[#33425b] dark:bg-[#101a2b] dark:text-white dark:placeholder:text-[#8492a8] dark:disabled:bg-white/[0.03]"
+        className={`h-12 w-full rounded-xl border bg-white px-3 text-base text-[#203049] outline-none transition-colors placeholder:text-[#94a1b5] focus-visible:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500/20 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400 dark:bg-[#101a2b] dark:text-white dark:placeholder:text-[#8492a8] dark:disabled:bg-white/[0.03] sm:text-sm ${warning ? "border-amber-400 dark:border-amber-300/60" : "border-[#dce4ef] dark:border-[#33425b]"}`}
       />
+      {warning}
     </label>
   )
 }
@@ -341,7 +351,7 @@ function SelectField({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         required={required}
-        className="h-12 w-full rounded-xl border border-[#dce4ef] bg-white px-3 text-sm text-[#203049] outline-none focus-visible:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500/20 dark:border-[#33425b] dark:bg-[#101a2b] dark:text-white"
+        className="h-12 w-full min-w-0 rounded-xl border border-[#dce4ef] bg-white px-3 text-base text-[#203049] outline-none focus-visible:border-emerald-500 sm:text-sm focus-visible:ring-2 focus-visible:ring-emerald-500/20 dark:border-[#33425b] dark:bg-[#101a2b] dark:text-white"
       >
         {options.map((option) => (
           <option key={option.value} value={option.value}>
@@ -405,7 +415,7 @@ function MetricCard({
           <Icon aria-hidden="true" className="size-[18px]" />
         </span>
       </div>
-      <p className="mt-4 break-words text-xl font-semibold tracking-tight text-[#1b2b21] dark:text-white sm:text-2xl">
+      <p className="mt-4 break-words text-2xl font-bold tabular-nums tracking-tight text-[#1b2b21] dark:text-white sm:text-3xl">
         {value}
       </p>
     </article>
@@ -415,6 +425,27 @@ function MetricCard({
 export default function TradingWorkspace() {
   const { locale, t } = useLanguage()
   const toast = useToast()
+  const sync = useSync()
+  // Plain words for the owner where no i18n key exists yet (keys live
+  // outside this module); Bangla first when the app language is Bangla.
+  const plain = (bn: string, en: string) => (locale === "bn" ? bn : en)
+  const today = localDate()
+  const futureDateText = plain(
+    "এই তারিখ ভবিষ্যতের। আজ বা আগের তারিখ দিন — তাহলেই সেভ হবে।",
+    "This date is in the future. Pick today or an earlier date to save.",
+  )
+  const syncStatusText = !sync.userEmail
+    ? t("sync.notSignedIn")
+    : sync.syncing
+      ? t("sync.syncing")
+      : sync.lastSyncedAt
+        ? `${t("sync.description")} ${t("sync.lastSynced", {
+            time: new Date(sync.lastSyncedAt).toLocaleString(
+              locale === "bn" ? "bn-BD" : "en-BD",
+              { dateStyle: "medium", timeStyle: "short" },
+            ),
+          })}`
+        : `${t("sync.description")} ${t("sync.neverSynced")}`
   const [data, setData] = useState<TradingData>(createEmptyTradingData)
   const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState<TradingErrorCode | null>(null)
@@ -734,7 +765,7 @@ export default function TradingWorkspace() {
         : {
             direction: "in",
             partyId: "",
-            method: "",
+            method: "cash",
             amount: "",
             date: localDate(),
             reference: "",
@@ -802,6 +833,19 @@ export default function TradingWorkspace() {
   function submitForm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!form || !loaded || loadError) return
+
+    // Never save a future-dated entry: it distorts stock, totals and
+    // reports. Existing future-dated records must be corrected to save.
+    if (
+      (form.kind === "purchase" ||
+        form.kind === "sale" ||
+        form.kind === "expense" ||
+        form.kind === "payment") &&
+      isFutureTradingDate(form.values.date, today)
+    ) {
+      toast.warning(futureDateText)
+      return
+    }
 
     try {
       const now = new Date().toISOString()
@@ -1021,7 +1065,7 @@ export default function TradingWorkspace() {
   }
 
   function productOptionLabel(product: TradingProduct): string {
-    return `${product.name}${product.sku ? ` · ${product.sku}` : ""} · ${calculateStock(data, product.id)} ${product.unit}`
+    return `${product.name} · ${calculateStock(data, product.id)} ${product.unit}`
   }
 
   function formatDate(date: string): string {
@@ -1029,6 +1073,41 @@ export default function TradingWorkspace() {
     return new Intl.DateTimeFormat(locale === "bn" ? "bn-BD" : "en-BD", {
       dateStyle: "medium",
     }).format(parsed)
+  }
+
+  function futureBadge(date: string): ReactNode {
+    if (!isFutureTradingDate(date, today)) return null
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-900 dark:bg-amber-300/15 dark:text-amber-200">
+        <AlertTriangle aria-hidden="true" className="size-3.5" />
+        {plain("ভবিষ্যতের তারিখ — ঠিক করুন", "Future date — please fix")}
+      </span>
+    )
+  }
+
+  function futureRowClass(date: string): string {
+    return isFutureTradingDate(date, today)
+      ? "border-amber-300 bg-amber-50/60 dark:border-amber-300/30 dark:bg-amber-300/[0.05]"
+      : "border-[#e1e8f2] bg-white dark:border-[#28364d] dark:bg-[#141f32]"
+  }
+
+  function dateWarning(
+    date: string,
+    setDate: (value: string) => void,
+  ): ReactNode {
+    if (!isFutureTradingDate(date, today)) return null
+    return (
+      <span role="alert" className="mt-1.5 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 px-2.5 py-2 text-xs font-medium leading-5 text-amber-900 dark:bg-amber-300/10 dark:text-amber-100">
+        {futureDateText}
+        <button
+          type="button"
+          onClick={() => setDate(today)}
+          className="inline-flex min-h-11 items-center rounded-lg bg-amber-600 px-3 text-xs font-bold text-white hover:bg-amber-700"
+        >
+          {plain("আজকের তারিখ বসান", "Use today's date")}
+        </button>
+      </span>
+    )
   }
 
   function addActionButton(
@@ -1049,7 +1128,7 @@ export default function TradingWorkspace() {
         variant={variant}
         onClick={onClick}
         disabled={!loaded || Boolean(loadError)}
-        className={`min-h-11 gap-2 rounded-xl px-4 ${
+        className={`min-h-11 min-w-0 gap-2 whitespace-normal rounded-xl px-3 text-center leading-tight sm:px-4 ${
           variant === "default"
             ? "bg-[#176442] text-white hover:bg-[#125437] dark:bg-emerald-600 dark:hover:bg-emerald-500"
             : "border-[#dce8df] text-emerald-800 hover:bg-emerald-50 dark:border-white/10 dark:text-emerald-100 dark:hover:bg-white/[0.05]"
@@ -1092,7 +1171,7 @@ export default function TradingWorkspace() {
           size="icon"
           aria-label={t("trading.action.edit")}
           onClick={edit}
-          className="size-9 rounded-lg text-[#63766a] dark:text-[#b3c2b7]"
+          className="size-11 rounded-lg text-[#63766a] dark:text-[#b3c2b7]"
         >
           <Pencil aria-hidden="true" className="size-4" />
         </Button>
@@ -1125,7 +1204,7 @@ export default function TradingWorkspace() {
                     }
               if (persist(next)) setNotice("trading.notice.archived")
             }}
-            className="size-9 rounded-lg text-[#63766a] dark:text-[#b3c2b7]"
+            className="size-11 rounded-lg text-[#63766a] dark:text-[#b3c2b7]"
           >
             <Archive aria-hidden="true" className="size-4" />
           </Button>
@@ -1145,7 +1224,7 @@ export default function TradingWorkspace() {
                   : kind
               setConfirmation({ action: "delete", kind: recordKind, id })
             }}
-            className="size-9 rounded-lg text-rose-600 hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-400/10"
+            className="size-11 rounded-lg text-rose-600 hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-400/10"
           >
             <Trash2 aria-hidden="true" className="size-4" />
           </Button>
@@ -1210,7 +1289,7 @@ export default function TradingWorkspace() {
               setForm(null)
               setFormError(null)
             }}
-            className="size-9 rounded-full"
+            className="size-11 rounded-full"
           >
             <X aria-hidden="true" className="size-4" />
           </Button>
@@ -1331,6 +1410,10 @@ export default function TradingWorkspace() {
                 value={form.values.date}
                 onChange={(value) => updateTransactionField("date", value)}
                 type="date"
+                max={today}
+                warning={dateWarning(form.values.date, (value) =>
+                  updateTransactionField("date", value),
+                )}
               />
               <InputField
                 label={t("trading.field.reference")}
@@ -1352,7 +1435,7 @@ export default function TradingWorkspace() {
                   onClick={() =>
                     updateTransactionField("items", [...form.values.items, newLineDraft()])
                   }
-                  className="min-h-9 rounded-lg"
+                  className="min-h-11 rounded-lg"
                 >
                   <Plus aria-hidden="true" className="size-4" />
                   {t("trading.action.addItem")}
@@ -1443,7 +1526,7 @@ export default function TradingWorkspace() {
                             ),
                           )
                         }
-                        className="size-10 rounded-lg text-rose-600"
+                        className="size-11 rounded-lg text-rose-600"
                       >
                         <Trash2 aria-hidden="true" className="size-4" />
                       </Button>
@@ -1482,6 +1565,10 @@ export default function TradingWorkspace() {
               value={form.values.date}
               onChange={(value) => updateExpenseField("date", value)}
               type="date"
+              max={today}
+              warning={dateWarning(form.values.date, (value) =>
+                updateExpenseField("date", value),
+              )}
             />
             <TextAreaField
               label={t("trading.field.notes")}
@@ -1559,6 +1646,10 @@ export default function TradingWorkspace() {
                 value={form.values.date}
                 onChange={(value) => updatePaymentField("date", value)}
                 type="date"
+                max={today}
+                warning={dateWarning(form.values.date, (value) =>
+                  updatePaymentField("date", value),
+                )}
               />
               <InputField
                 label={t("trading.field.reference")}
@@ -1676,7 +1767,7 @@ export default function TradingWorkspace() {
                     <div className="min-w-0">
                       <h3 className="truncate font-semibold text-[#21372a] dark:text-white">{product.name}</h3>
                       <p className="mt-1 truncate text-xs text-[#85938a] dark:text-[#9aa89f]">
-                        {product.sku || "—"}{product.sku ? " · " : ""}{product.unit}
+                        {product.unit}
                       </p>
                     </div>
                     {actionButtons("product", product.id, product.active)}
@@ -1684,7 +1775,7 @@ export default function TradingWorkspace() {
                   <div className="mt-4 flex items-end justify-between gap-3">
                     <div>
                       <p className="text-xs text-[#87948b] dark:text-[#9aa89f]">{t("trading.stock.onHand")}</p>
-                      <p className="mt-1 text-lg font-bold text-[#1c3023] dark:text-white">
+                      <p className="mt-1 text-xl font-bold tabular-nums text-[#1c3023] dark:text-white">
                         {new Intl.NumberFormat(locale === "bn" ? "bn-BD" : "en-BD").format(stock)} {product.unit}
                       </p>
                     </div>
@@ -1799,7 +1890,7 @@ export default function TradingWorkspace() {
                 : t("trading.form.chooseCustomer")
               const total = transactionTotal(record.items)
               return (
-                <article key={record.id} className="rounded-[24px] border border-[#e1e8f2] bg-white p-4 shadow-[0_12px_30px_-24px_rgba(27,45,75,0.5)] dark:border-[#28364d] dark:bg-[#141f32] sm:p-5">
+                <article key={record.id} className={`rounded-[24px] border p-4 shadow-[0_12px_30px_-24px_rgba(27,45,75,0.5)] sm:p-5 ${futureRowClass(record.date)}`}>
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
@@ -1809,6 +1900,7 @@ export default function TradingWorkspace() {
                             {record.reference}
                           </span>
                         ) : null}
+                        {futureBadge(record.date)}
                       </div>
                       <p className="mt-1 flex items-center gap-1.5 text-xs text-[#849188] dark:text-[#9aa89f]">
                         <CalendarDays aria-hidden="true" className="size-3.5" />
@@ -1829,7 +1921,7 @@ export default function TradingWorkspace() {
                   </div>
                   <div className="mt-4 flex items-center justify-between border-t border-[#edf0ed] pt-3 dark:border-white/10">
                     <span className="text-xs text-[#849188] dark:text-[#9aa89f]">{t("trading.field.total")}</span>
-                    <span className="font-semibold tabular-nums text-[#1e3728] dark:text-white">{formatMoney(total, locale)}</span>
+                    <span className="text-lg font-bold tabular-nums text-[#1e3728] dark:text-white">{formatMoney(total, locale)}</span>
                   </div>
                   {record.notes ? (
                     <p className="mt-2 break-words text-xs text-[#78867d] dark:text-[#a0aca4]">{record.notes}</p>
@@ -1862,12 +1954,15 @@ export default function TradingWorkspace() {
         ) : (
           <div className="space-y-3">
             {visible.map((expense) => (
-              <article key={expense.id} className="flex items-center justify-between gap-3 rounded-[24px] border border-[#e1e8f2] bg-white p-4 shadow-[0_12px_30px_-24px_rgba(27,45,75,0.5)] dark:border-[#28364d] dark:bg-[#141f32]">
+              <article key={expense.id} className={`flex items-center justify-between gap-3 rounded-[24px] border p-4 shadow-[0_12px_30px_-24px_rgba(27,45,75,0.5)] ${futureRowClass(expense.date)}`}>
                 <div className="min-w-0">
-                  <h3 className="truncate font-semibold text-[#21372a] dark:text-white">{expense.category}</h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="truncate font-semibold text-[#21372a] dark:text-white">{expense.category}</h3>
+                    {futureBadge(expense.date)}
+                  </div>
                   <p className="mt-1 text-xs text-[#849188] dark:text-[#9aa89f]">{formatDate(expense.date)}</p>
                   {expense.notes ? <p className="mt-1 break-words text-xs text-[#78867d] dark:text-[#a0aca4]">{expense.notes}</p> : null}
-                  <p className="mt-2 font-semibold tabular-nums text-rose-700 dark:text-rose-200">{formatMoney(expense.amount, locale)}</p>
+                  <p className="mt-2 text-lg font-bold tabular-nums text-rose-700 dark:text-rose-200">{formatMoney(expense.amount, locale)}</p>
                 </div>
                 {actionButtons("expense", expense.id)}
               </article>
@@ -1903,7 +1998,7 @@ export default function TradingWorkspace() {
         ) : (
           <div className="space-y-3">
             {visible.map((payment) => (
-              <article key={payment.id} className="flex items-center justify-between gap-3 rounded-[24px] border border-[#e1e8f2] bg-white p-4 shadow-[0_12px_30px_-24px_rgba(27,45,75,0.5)] dark:border-[#28364d] dark:bg-[#141f32]">
+              <article key={payment.id} className={`flex items-center justify-between gap-3 rounded-[24px] border p-4 shadow-[0_12px_30px_-24px_rgba(27,45,75,0.5)] ${futureRowClass(payment.date)}`}>
                 <div className="flex min-w-0 items-start gap-3">
                   <span className={`mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl ${
                     payment.direction === "in"
@@ -1918,12 +2013,13 @@ export default function TradingWorkspace() {
                       {payment.partyId ? " · " : ""}
                       {t(payment.direction === "in" ? "trading.form.moneyIn" : "trading.form.moneyOut")}
                     </h3>
+                    <div className="mt-1">{futureBadge(payment.date)}</div>
                     <p className="mt-1 text-xs text-[#849188] dark:text-[#9aa89f]">
                       {formatDate(payment.date)} · {t(paymentMethodLabels[payment.method])}
                       {payment.reference ? ` · ${payment.reference}` : ""}
                     </p>
                     {payment.notes ? <p className="mt-1 break-words text-xs text-[#78867d] dark:text-[#a0aca4]">{payment.notes}</p> : null}
-                    <p className={`mt-2 font-semibold tabular-nums ${
+                    <p className={`mt-2 text-lg font-bold tabular-nums ${
                       payment.direction === "in" ? "text-emerald-700 dark:text-emerald-200" : "text-rose-700 dark:text-rose-200"
                     }`}>{formatMoney(payment.amount, locale)}</p>
                   </div>
@@ -2037,23 +2133,26 @@ export default function TradingWorkspace() {
           <div className="relative">
             <p className="text-xs font-medium text-emerald-100/70">{t("trading.overview")}</p>
             <h2 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl"><DashboardGreeting /></h2>
-            <p className="mt-2 max-w-xl text-sm leading-6 text-emerald-50/75">{t("trading.overviewDescription")}</p>
+            <p className="mt-2 flex max-w-xl items-start gap-1.5 text-sm leading-6 text-emerald-50/75">
+              <Cloud aria-hidden="true" className="mt-1 size-4 shrink-0" />
+              <span className="min-w-0">{syncStatusText}</span>
+            </p>
             <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div className="rounded-xl border border-white/10 bg-white/[0.07] p-3">
                 <p className="text-[11px] text-white/65">{t("trading.stat.sales")}</p>
-                <p className="mt-1 font-semibold tabular-nums">{formatMoney(summary.sales, locale)}</p>
+                <p className="mt-1 break-words text-lg font-bold tabular-nums">{formatMoney(summary.sales, locale)}</p>
               </div>
               <div className="rounded-xl border border-white/10 bg-white/[0.07] p-3">
                 <p className="text-[11px] text-white/65">{t("trading.stat.purchases")}</p>
-                <p className="mt-1 font-semibold tabular-nums">{formatMoney(summary.purchases, locale)}</p>
+                <p className="mt-1 break-words text-lg font-bold tabular-nums">{formatMoney(summary.purchases, locale)}</p>
               </div>
               <div className="rounded-xl border border-white/10 bg-white/[0.07] p-3">
                 <p className="text-[11px] text-white/65">{t("trading.stat.products")}</p>
-                <p className="mt-1 font-semibold tabular-nums">{new Intl.NumberFormat(locale === "bn" ? "bn-BD" : "en-BD").format(summary.activeProducts)}</p>
+                <p className="mt-1 break-words text-lg font-bold tabular-nums">{new Intl.NumberFormat(locale === "bn" ? "bn-BD" : "en-BD").format(summary.activeProducts)}</p>
               </div>
               <div className="rounded-xl border border-white/10 bg-white/[0.07] p-3">
                 <p className="text-[11px] text-white/65">{t("trading.stat.lowStock")}</p>
-                <p className="mt-1 font-semibold tabular-nums">{new Intl.NumberFormat(locale === "bn" ? "bn-BD" : "en-BD").format(summary.lowStockProducts)}</p>
+                <p className="mt-1 break-words text-lg font-bold tabular-nums">{new Intl.NumberFormat(locale === "bn" ? "bn-BD" : "en-BD").format(summary.lowStockProducts)}</p>
               </div>
             </div>
           </div>
@@ -2063,7 +2162,7 @@ export default function TradingWorkspace() {
           <div className="mb-3">
             <h3 className="font-semibold text-[#21372a] dark:text-white">{t("trading.quickActions")}</h3>
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-2 [&>*]:min-w-0 sm:grid-cols-3 lg:grid-cols-5">
             {addActionButton("trading.action.newProduct", () => { changeSection("products"); startProductForm() })}
             {addActionButton("trading.action.newPurchase", () => { changeSection("purchases"); startTransactionForm("purchase") }, "outline")}
             {addActionButton("trading.action.newSale", () => { changeSection("sales"); startTransactionForm("sale") }, "outline")}
@@ -2089,12 +2188,15 @@ export default function TradingWorkspace() {
           ) : (
             <ul className="divide-y divide-[#edf0ed] dark:divide-white/[0.06]">
               {activity.map((item) => (
-                <li key={`${item.id}-${item.label}`} className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
+                <li key={`${item.id}-${item.label}`} className={`flex items-center justify-between gap-3 px-4 py-3.5 sm:px-5 ${isFutureTradingDate(item.date, today) ? "bg-amber-50/70 dark:bg-amber-300/[0.06]" : ""}`}>
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-[#263a2d] dark:text-[#e5eee7]">{item.label} · {item.detail}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="truncate text-sm font-medium text-[#263a2d] dark:text-[#e5eee7]">{item.label} · {item.detail}</p>
+                      {futureBadge(item.date)}
+                    </div>
                     <p className="mt-1 text-xs text-[#849188] dark:text-[#9aa89f]">{formatDate(item.date)}</p>
                   </div>
-                  <p className={`shrink-0 text-sm font-semibold tabular-nums ${
+                  <p className={`shrink-0 text-base font-bold tabular-nums ${
                     item.direction === "in" ? "text-emerald-700 dark:text-emerald-200" : "text-[#35453a] dark:text-[#dce6de]"
                   }`}>{formatMoney(item.amount, locale)}</p>
                 </li>
@@ -2109,7 +2211,16 @@ export default function TradingWorkspace() {
             <h3 className="font-semibold text-[#21372a] dark:text-white">{t("trading.protection.title")}</h3>
           </div>
           <p className="mt-1 text-xs text-[#7d8b81] dark:text-[#a0aca4]">{t("trading.protection.detail")}</p>
-          <p className="mt-3 text-xs leading-5 text-[#7d8b81] dark:text-[#a0aca4]">{t("trading.protection.description")}</p>
+          <p className="mt-3 text-xs leading-5 text-[#7d8b81] dark:text-[#a0aca4]">
+            {plain(
+              "ব্যাকআপ ফাইলে সব পণ্য, ক্রেতা-সরবরাহকারী, ক্রয়, বিক্রয়, খরচ ও পেমেন্ট থাকবে। রিস্টোর করলে বর্তমান ট্রেডিং হিসাব বদলে যাবে; আগে একটি কপি ডাউনলোড হবে। সাইন ইন থাকলে হিসাব আপনার অ্যাকাউন্টে সিঙ্ক হয়।",
+              "The backup file holds all products, customers/suppliers, purchases, sales, expenses and payments. Restoring replaces the current Trading records; a copy is downloaded first. When signed in, records sync to your account.",
+            )}
+          </p>
+          <p className="mt-2 flex items-start gap-1.5 text-xs font-medium leading-5 text-emerald-800 dark:text-emerald-200">
+            <Cloud aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+            <span className="min-w-0">{syncStatusText}</span>
+          </p>
           <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
             <Button
               type="button"
@@ -2181,7 +2292,7 @@ export default function TradingWorkspace() {
   }
 
   return (
-    <div className="min-h-svh bg-[#f1f5fb] text-[#172338] dark:bg-[#0b1321] dark:text-[#edf3ff] lg:pl-64">
+    <div className="min-h-svh overflow-x-clip bg-[#f1f5fb] text-[#172338] dark:bg-[#0b1321] dark:text-[#edf3ff] lg:pl-64">
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-[#e0e7f1] bg-[#f7f9fd] px-5 py-7 dark:border-[#28364d] dark:bg-[#101a2b] lg:flex">
         <div className="flex items-center gap-3">
           <div className="flex size-10 items-center justify-center rounded-[14px] bg-[#155d43] text-white">
@@ -2199,7 +2310,7 @@ export default function TradingWorkspace() {
             <span className="size-2 rounded-full bg-[#39a56f]" />
             <span className="text-xs font-semibold">{t("trading.brand")}</span>
           </div>
-          <p className="mt-2 text-xs leading-5 text-[#7c8b81] dark:text-[#a0aca4]">{t("trading.overviewDescription")}</p>
+          <p className="mt-2 text-xs leading-5 text-[#7c8b81] dark:text-[#a0aca4]">{syncStatusText}</p>
         </div>
       </aside>
 
@@ -2226,7 +2337,7 @@ export default function TradingWorkspace() {
           </div>
         </header>
 
-        <main className="mx-auto max-w-[1320px] px-4 pb-28 pt-5 sm:px-7 sm:pt-7 lg:px-10 lg:py-9">
+        <main className="mx-auto w-full min-w-0 max-w-[1320px] px-4 pb-28 pt-5 sm:px-7 sm:pt-7 lg:px-10 lg:py-9">
           <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
             <div>
               <p className="mb-1.5 text-xs font-medium text-[#87938b] dark:text-[#9aa89f]">{t("trading.brand")}</p>
@@ -2275,7 +2386,7 @@ export default function TradingWorkspace() {
                       }
                     }
                   }}
-                  className="mt-2 min-h-9 rounded-lg"
+                  className="mt-2 min-h-11 rounded-lg"
                 >
                   {t("trading.action.retry")}
                 </Button>
@@ -2289,8 +2400,12 @@ export default function TradingWorkspace() {
           ) : null}
           {notice ? (
             <div role="status" className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-300/15 dark:bg-emerald-400/[0.08] dark:text-emerald-100">
-              <span>{t(notice)}</span>
-              <button type="button" aria-label={t("common.close")} onClick={() => setNotice(null)} className="rounded p-1 hover:bg-emerald-100 dark:hover:bg-white/10"><X aria-hidden="true" className="size-4" /></button>
+              <span className="min-w-0">
+                {notice === "trading.notice.saved"
+                  ? `${plain("সেভ হয়েছে।", "Saved.")} ${syncStatusText}`
+                  : t(notice)}
+              </span>
+              <button type="button" aria-label={t("common.close")} onClick={() => setNotice(null)} className="flex size-11 shrink-0 items-center justify-center rounded-xl hover:bg-emerald-100 dark:hover:bg-white/10"><X aria-hidden="true" className="size-4" /></button>
             </div>
           ) : null}
 
@@ -2338,7 +2453,10 @@ export default function TradingWorkspace() {
                       {t("trading.restore.confirmTitle")}
                     </h2>
                     <p id="trading-restore-description" className="mt-1 break-all text-xs leading-5 text-[#718098] dark:text-[#a7b3c8]">
-                      {t("trading.restore.confirmDescription", { fileName: pendingRestore.fileName })}
+                      {plain(
+                        `${pendingRestore.fileName} রিস্টোর করলে বর্তমান ট্রেডিং হিসাব বদলে যাবে। আগে বর্তমান হিসাবের ব্যাকআপ ডাউনলোড হবে। সাইন ইন থাকলে নতুন হিসাব অ্যাকাউন্টে সিঙ্ক হবে।`,
+                        `Restoring ${pendingRestore.fileName} replaces the current Trading records. A backup of the current records downloads first. When signed in, the restored records sync to your account.`,
+                      )}
                     </p>
                   </div>
                 </div>

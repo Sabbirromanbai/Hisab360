@@ -50,7 +50,7 @@ export default function PrimaryNavigation({
             (label === "navigation.ledger" && active === "Ledger") ||
             (label === "navigation.settings" && active === "Settings")
           const className = mobile
-            ? `flex min-h-16 w-full flex-col items-center justify-center gap-1 rounded-2xl text-[10px] font-semibold transition-colors ${
+            ? `flex min-h-16 w-full min-w-0 flex-col items-center justify-center gap-1 rounded-2xl px-0.5 text-[11px] leading-tight font-bold transition-colors ${
                 isActive
                   ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-400/10 dark:text-emerald-200"
                   : "text-[#77869c] hover:bg-slate-100 hover:text-[#344761] dark:text-[#9aa8be] dark:hover:bg-white/[0.05] dark:hover:text-white"
@@ -62,7 +62,7 @@ export default function PrimaryNavigation({
               }`
 
           return (
-            <li key={label} className={mobile ? "flex-1" : undefined}>
+            <li key={label} className={mobile ? "min-w-0 flex-1" : undefined}>
               {href ? (
                 <Link
                   href={href}
@@ -71,19 +71,19 @@ export default function PrimaryNavigation({
                 >
                   <Icon
                     aria-hidden="true"
-                    className="size-5"
+                    className="size-6 shrink-0"
                     strokeWidth={1.8}
                   />
-                  <span>{t(label)}</span>
+                  <span className="max-w-full truncate">{t(label)}</span>
                 </Link>
               ) : (
                 <button type="button" className={className}>
                   <Icon
                     aria-hidden="true"
-                    className="size-5"
+                    className="size-6 shrink-0"
                     strokeWidth={1.8}
                   />
-                  <span>{t(label)}</span>
+                  <span className="max-w-full truncate">{t(label)}</span>
                 </button>
               )}
             </li>

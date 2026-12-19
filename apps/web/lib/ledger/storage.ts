@@ -21,7 +21,9 @@ function isEntry(value: unknown): value is LedgerEntry {
   return (
     typeof value.id === "string" &&
     typeof value.date === "string" &&
-    /^\d{4}-\d{2}-\d{2}$/.test(value.date) &&
+    // An empty date means "missing" in older/imported records. Keep the
+    // entry (never invent a date); the UI shows a data-quality warning.
+    (value.date === "" || /^\d{4}-\d{2}-\d{2}$/.test(value.date)) &&
     typeof value.description === "string" &&
     typeof value.category === "string" &&
     (value.direction === "in" || value.direction === "out") &&

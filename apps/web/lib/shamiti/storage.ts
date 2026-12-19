@@ -104,7 +104,25 @@ function isValidHistory(
       !Number.isSafeInteger(entry.value) ||
       entry.value < 0 ||
       typeof entry.createdAt !== "string" ||
-      Number.isNaN(Date.parse(entry.createdAt))
+      Number.isNaN(Date.parse(entry.createdAt)) ||
+      !(
+        entry.paymentDate === undefined ||
+        entry.paymentDate === null ||
+        (typeof entry.paymentDate === "string" &&
+          /^\d{4}-\d{2}-\d{2}$/.test(entry.paymentDate))
+      ) ||
+      !(
+        entry.method === undefined ||
+        entry.method === null ||
+        entry.method === "cash" ||
+        entry.method === "bank" ||
+        entry.method === "mobile"
+      ) ||
+      !(
+        entry.note === undefined ||
+        entry.note === null ||
+        (typeof entry.note === "string" && entry.note.length <= 200)
+      )
     ) {
       return false
     }
@@ -116,7 +134,8 @@ function isValidHistory(
     if (
       (memberEntry && (typeof entry.memberId !== "string" || !memberIds.has(entry.memberId))) ||
       (!memberEntry && entry.memberId !== null) ||
-      (entry.kind === "acc" && entry.monthIndex !== null) ||
+      // ACC may carry the month it was paid in (older entries have null);
+      // every other kind must name its month.
       (entry.kind !== "acc" && entry.monthIndex === null)
     ) {
       return false

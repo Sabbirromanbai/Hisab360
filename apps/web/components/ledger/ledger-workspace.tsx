@@ -16,7 +16,6 @@ import {
   Download,
   LoaderCircle,
   Pencil,
-  Plus,
   Search,
   ShieldCheck,
   Trash2,
@@ -32,7 +31,15 @@ import PrimaryNavigation from "@/components/primary-navigation"
 import ThemeToggle from "@/components/theme-toggle"
 import { useLanguage } from "@/components/language-provider"
 import { useToast } from "@/components/toast-provider"
-import { formatLedgerMoney, summarizeLedger } from "@/lib/ledger/calculations"
+import {
+  countLedgerDataQualityIssues,
+  formatLedgerMoney,
+  formatSignedLedgerMoney,
+  isValidLedgerDate,
+  ledgerNetState,
+  summarizeLedger,
+} from "@/lib/ledger/calculations"
+import { SyncStatusLine } from "@/components/sync-provider"
 import {
   LEDGER_STORAGE_KEY,
   loadLedgerData,
@@ -89,7 +96,7 @@ const colors = {
   panel:
     "min-w-0 rounded-[24px] border border-[#e1e8f2] bg-white shadow-[0_12px_30px_-24px_rgba(27,45,75,0.5)] dark:border-[#28364d] dark:bg-[#141f32]",
   input:
-    "h-12 w-full rounded-xl border border-[#dce4ef] bg-white px-3 text-sm text-[#203049] outline-none transition-colors placeholder:text-[#94a1b5] focus-visible:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500/20 dark:border-[#33425b] dark:bg-[#101a2b] dark:text-white dark:placeholder:text-[#8492a8] dark:focus-visible:border-emerald-400",
+    "min-h-12 w-full text-base sm:text-sm rounded-xl border border-[#dce4ef] bg-white px-3 text-[#203049] outline-none transition-colors placeholder:text-[#94a1b5] focus-visible:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500/20 dark:border-[#33425b] dark:bg-[#101a2b] dark:text-white dark:placeholder:text-[#8492a8] dark:focus-visible:border-emerald-400",
 }
 
 function todayString() {
@@ -108,9 +115,10 @@ function parseAmount(value: string): number | null {
   return Number.isSafeInteger(minor) && minor > 0 ? minor : null
 }
 
-function formatDate(date: string, locale: "en" | "bn") {
+function formatDate(date: string, locale: "en" | "bn", missingLabel: string) {
+  if (!isValidLedgerDate(date)) return missingLabel
   const value = new Date(`${date}T00:00:00`)
-  if (Number.isNaN(value.getTime())) return date
+  if (Number.isNaN(value.getTime())) return missingLabel
   return new Intl.DateTimeFormat(locale === "bn" ? "bn-BD" : "en-BD", {
     day: "numeric",
     month: "short",
@@ -187,18 +195,30 @@ export default function LedgerWorkspace() {
     return filtered
   }, [data.entries, search, sort])
 
-  function openAdd() {
+  function openAdd(direction: LedgerDirection = "in") {
     setSaveError(null)
     setDraft({
       id: null,
       date: todayString(),
       description: "",
       category: "",
-      direction: "in",
+      direction,
       amount: "",
       notes: "",
     })
   }
+
+  const dataQuality = useMemo(
+    () => countLedgerDataQualityIssues(data.entries),
+    [data.entries],
+  )
+  const knownCategories = useMemo(
+    () =>
+      Array.from(
+        new Set(data.entries.map((e) => e.category.trim()).filter(Boolean)),
+      ).slice(0, 6),
+    [data.entries],
+  )
 
   function openEdit(entry: LedgerEntry) {
     setSaveError(null)
@@ -413,6 +433,7 @@ export default function LedgerWorkspace() {
   const summaryCards = [
     {
       label: t("ledger.totalIn"),
+      caption: null as string | null,
       value: formatLedgerMoney(summary.moneyIn, locale),
       icon: ArrowDownLeft,
       card: "border-emerald-200/80 bg-emerald-50/80 dark:border-emerald-400/20 dark:bg-[#112a2c]",
@@ -420,6 +441,7 @@ export default function LedgerWorkspace() {
     },
     {
       label: t("ledger.totalOut"),
+      caption: null as string | null,
       value: formatLedgerMoney(summary.moneyOut, locale),
       icon: ArrowUpRight,
       card: "border-rose-200/80 bg-rose-50/80 dark:border-rose-400/20 dark:bg-[#2c1a24]",
@@ -427,9 +449,19 @@ export default function LedgerWorkspace() {
     },
     {
       label: t("ledger.net"),
-      value: formatLedgerMoney(Math.abs(summary.net), locale),
+      // Signed: money out > money in shows a clear minus, never a bare positive.
+      value: formatSignedLedgerMoney(summary.net, locale),
+      caption:
+        ledgerNetState(summary.net) === "payable"
+          ? t("ledger.payable")
+          : ledgerNetState(summary.net) === "receivable"
+            ? t("ledger.receivable")
+            : t("ledger.settled"),
       icon: Wallet,
-      card: "border-violet-200/80 bg-violet-50/80 dark:border-violet-400/20 dark:bg-[#211d36]",
+      card:
+        summary.net < 0
+          ? "border-rose-300/80 bg-rose-50 dark:border-rose-400/30 dark:bg-[#2c1a24]"
+          : "border-violet-200/80 bg-violet-50/80 dark:border-violet-400/20 dark:bg-[#211d36]",
       iconClass: "bg-violet-100 text-violet-700 dark:bg-violet-400/15 dark:text-violet-300",
     },
   ]
@@ -484,6 +516,24 @@ export default function LedgerWorkspace() {
             <p className="mt-2 max-w-xl text-xs leading-5 text-slate-300">{t("ledger.subtitle")}</p>
           </section>
 
+          <SyncStatusLine className="mb-4 text-[#51627a] dark:text-[#bdc8d8]" />
+
+          {dataQuality.affectedEntries > 0 ? (
+            <div role="alert" className="mb-4 flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-400/30 dark:bg-amber-400/10">
+              <AlertTriangle aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-amber-700 dark:text-amber-300" />
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-amber-900 dark:text-amber-100">{t("ledger.dataQualityTitle")}</p>
+                <p className="mt-1 text-sm leading-6 text-amber-900/90 dark:text-amber-100/90">
+                  {t("ledger.dataQualityBody", {
+                    count: dataQuality.affectedEntries,
+                    dates: dataQuality.missingDate,
+                    categories: dataQuality.missingCategory,
+                  })}
+                </p>
+              </div>
+            </div>
+          ) : null}
+
           {loadError ? (
             <div role="alert" className="mb-4 flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-200">
               <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
@@ -498,12 +548,15 @@ export default function LedgerWorkspace() {
           ) : null}
 
           <section aria-label={t("ledger.records")} className="mb-5 grid gap-3 sm:grid-cols-3">
-            {summaryCards.map(({ label, value, icon: Icon, card, iconClass }) => (
-              <article key={label} className={`rounded-[22px] border p-5 ${card}`}>
+            {summaryCards.map(({ label, value, caption, icon: Icon, card, iconClass }) => (
+              <article key={label} className={`min-w-0 rounded-[22px] border p-5 ${card}`}>
                 <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-medium text-[#718098] dark:text-[#afbdd1]">{label}</p>
-                    <p className="mt-3 text-[22px] font-bold tracking-[-0.04em] text-[#172338] dark:text-white">{value}</p>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[#51627a] dark:text-[#afbdd1]">{label}</p>
+                    <p className="mt-2 break-words text-[28px] leading-tight font-bold tracking-[-0.04em] tabular-nums text-[#172338] dark:text-white">{value}</p>
+                    {caption ? (
+                      <p className="mt-1 text-sm font-bold text-[#51627a] dark:text-[#c4d0e2]">{caption}</p>
+                    ) : null}
                   </div>
                   <div className={`flex size-10 items-center justify-center rounded-[14px] ${iconClass}`}>
                     <Icon aria-hidden="true" className="size-[18px]" />
@@ -519,10 +572,14 @@ export default function LedgerWorkspace() {
                 <h2 className="text-[15px] font-semibold text-[#1b2a40] dark:text-[#f1f5ff]">{t("ledger.records")}</h2>
                 <p className="mt-1 text-xs text-[#718098] dark:text-[#a7b3c8]">{t("ledger.simpleLedgerNote")}</p>
               </div>
-              <Button type="button" onClick={openAdd} className="h-12 rounded-xl px-4 text-xs font-bold">
-                <Plus aria-hidden="true" className="size-4" />
-                {t("ledger.add")}
-              </Button>
+              <div className="grid grid-cols-2 gap-2.5 sm:flex">
+                <Button type="button" onClick={() => openAdd("in")} className="min-h-14 rounded-xl bg-emerald-600 px-4 text-base font-bold text-white hover:bg-emerald-700">
+                  {t("ledger.receive")}
+                </Button>
+                <Button type="button" onClick={() => openAdd("out")} className="min-h-14 rounded-xl bg-rose-600 px-4 text-base font-bold text-white hover:bg-rose-700">
+                  {t("ledger.expense")}
+                </Button>
+              </div>
             </div>
 
             <div className="mt-4 grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_170px]">
@@ -566,18 +623,18 @@ export default function LedgerWorkspace() {
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <p className="truncate text-sm font-semibold text-[#203049] dark:text-[#edf3ff]">{entry.description}</p>
-                          <p className="mt-1 text-[11px] text-[#718098] dark:text-[#a7b3c8]">{entry.category} · {formatDate(entry.date, locale)}</p>
+                          <p className="mt-1 text-[11px] text-[#718098] dark:text-[#a7b3c8]">{entry.category.trim() || t("ledger.missingCategory")} · {formatDate(entry.date, locale, t("ledger.missingDate"))}</p>
                         </div>
                         <p className={`shrink-0 text-sm font-bold ${entry.direction === "in" ? "text-emerald-700 dark:text-emerald-300" : "text-rose-700 dark:text-rose-300"}`}>
                           {entry.direction === "in" ? "+" : "−"}{formatLedgerMoney(entry.amount, locale)}
                         </p>
                       </div>
                       <div className="mt-3 flex gap-2">
-                        <Button type="button" variant="outline" onClick={() => openEdit(entry)} className="h-10 flex-1 rounded-xl text-xs">
+                        <Button type="button" variant="outline" onClick={() => openEdit(entry)} className="min-h-12 flex-1 rounded-xl text-sm font-semibold">
                           <Pencil aria-hidden="true" className="size-3.5" />
                           {t("common.edit")}
                         </Button>
-                        <Button type="button" variant="outline" onClick={() => setDeleteId(entry.id)} className="h-10 rounded-xl px-3 text-xs text-rose-700 dark:text-rose-300">
+                        <Button type="button" variant="outline" onClick={() => setDeleteId(entry.id)} className="min-h-12 min-w-12 rounded-xl px-3 text-sm text-rose-700 dark:text-rose-300">
                           <Trash2 aria-hidden="true" className="size-3.5" />
                         </Button>
                       </div>
@@ -600,19 +657,19 @@ export default function LedgerWorkspace() {
                     <tbody>
                       {visibleEntries.map((entry) => (
                         <tr key={entry.id} className="border-b border-[#edf1f6] text-sm dark:border-[#293850]/70">
-                          <td className="px-3 py-3 text-xs text-[#718098] dark:text-[#a7b3c8]">{formatDate(entry.date, locale)}</td>
+                          <td className="px-3 py-3 text-xs text-[#718098] dark:text-[#a7b3c8]">{formatDate(entry.date, locale, t("ledger.missingDate"))}</td>
                           <td className="max-w-[220px] px-3 py-3 font-semibold text-[#203049] dark:text-[#edf3ff]">
                             <p className="truncate">{entry.description}</p>
                           </td>
-                          <td className="px-3 py-3 text-[#51627a] dark:text-[#bdc8d8]">{entry.category}</td>
+                          <td className="px-3 py-3 text-[#51627a] dark:text-[#bdc8d8]">{entry.category.trim() || t("ledger.missingCategory")}</td>
                           <td className="px-3 py-3 text-xs font-semibold">{entry.direction === "in" ? t("ledger.moneyIn") : t("ledger.moneyOut")}</td>
                           <td className={`px-3 py-3 text-right font-bold ${entry.direction === "in" ? "text-emerald-700 dark:text-emerald-300" : "text-rose-700 dark:text-rose-300"}`}>
                             {entry.direction === "in" ? "+" : "−"}{formatLedgerMoney(entry.amount, locale)}
                           </td>
                           <td className="px-3 py-3">
                             <div className="flex justify-end gap-1">
-                              <Button type="button" variant="ghost" onClick={() => openEdit(entry)} className="size-9 rounded-xl p-0" aria-label={t("ledger.edit")}><Pencil className="size-4" /></Button>
-                              <Button type="button" variant="ghost" onClick={() => setDeleteId(entry.id)} className="size-9 rounded-xl p-0 text-rose-700 dark:text-rose-300" aria-label={t("ledger.deleteTitle")}><Trash2 className="size-4" /></Button>
+                              <Button type="button" variant="ghost" onClick={() => openEdit(entry)} className="size-11 rounded-xl p-0" aria-label={t("ledger.edit")}><Pencil className="size-4" /></Button>
+                              <Button type="button" variant="ghost" onClick={() => setDeleteId(entry.id)} className="size-11 rounded-xl p-0 text-rose-700 dark:text-rose-300" aria-label={t("ledger.deleteTitle")}><Trash2 className="size-4" /></Button>
                             </div>
                           </td>
                         </tr>
@@ -637,7 +694,7 @@ export default function LedgerWorkspace() {
                 variant="outline"
                 disabled={!loaded || transferBusy}
                 onClick={downloadBackup}
-                className="h-12 min-w-0 justify-start gap-2 rounded-xl border-emerald-200 bg-emerald-50/70 px-3 text-xs font-bold whitespace-normal text-emerald-900 hover:bg-emerald-100 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08] dark:text-emerald-100 dark:hover:bg-emerald-400/[0.14]"
+                className="min-h-12 min-w-0 justify-start gap-2 rounded-xl border-emerald-200 bg-emerald-50/70 px-3 text-sm font-bold whitespace-normal text-emerald-900 hover:bg-emerald-100 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08] dark:text-emerald-100 dark:hover:bg-emerald-400/[0.14]"
               >
                 {transferBusy ? (
                   <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />
@@ -651,7 +708,7 @@ export default function LedgerWorkspace() {
                 variant="outline"
                 disabled={!loaded || transferBusy}
                 onClick={() => restoreInputRef.current?.click()}
-                className="h-12 min-w-0 justify-start gap-2 rounded-xl px-3 text-xs font-bold whitespace-normal"
+                className="min-h-12 min-w-0 justify-start gap-2 rounded-xl px-3 text-sm font-bold whitespace-normal"
               >
                 <Upload aria-hidden="true" className="size-4" />
                 {t("ledger.protection.restoreBackup")}
@@ -683,42 +740,48 @@ export default function LedgerWorkspace() {
           <section role="dialog" aria-modal="true" aria-label={draft.id ? t("ledger.edit") : t("ledger.add")} className="max-h-[92svh] w-full overflow-y-auto rounded-t-[26px] border border-[#dfe6f0] bg-[#f7f9fd] p-5 shadow-2xl dark:border-[#293850] dark:bg-[#101a2b] sm:max-w-[520px] sm:rounded-[24px]">
             <div className="mb-4 flex items-center justify-between gap-3">
               <h2 className="text-lg font-bold text-[#1b2a40] dark:text-white">{draft.id ? t("ledger.edit") : t("ledger.add")}</h2>
-              <button type="button" onClick={() => setDraft(null)} className="flex size-10 items-center justify-center rounded-xl border border-[#dfe6f0] bg-white text-[#64748b] dark:border-[#293850] dark:bg-[#141f32] dark:text-[#b5c1d4]" aria-label={t("common.close")}><X className="size-4" /></button>
+              <button type="button" onClick={() => setDraft(null)} className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-[#dfe6f0] bg-white text-[#64748b] dark:border-[#293850] dark:bg-[#141f32] dark:text-[#b5c1d4]" aria-label={t("common.close")}><X className="size-4" /></button>
             </div>
-            <form onSubmit={saveDraft} className="space-y-3">
-              <label className="block">
-                <span className="mb-1.5 block text-xs font-medium text-[#68796e] dark:text-[#aab7ad]">{t("ledger.description")}</span>
-                <input value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} className={colors.input} required />
-              </label>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block">
-                  <span className="mb-1.5 block text-xs font-medium text-[#68796e] dark:text-[#aab7ad]">{t("ledger.category")}</span>
-                  <input value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })} className={colors.input} required />
-                </label>
-                <label className="block">
-                  <span className="mb-1.5 block text-xs font-medium text-[#68796e] dark:text-[#aab7ad]">{t("ledger.direction")}</span>
-                  <select value={draft.direction} onChange={(event) => setDraft({ ...draft, direction: event.target.value === "out" ? "out" : "in" })} className={colors.input}>
-                    <option value="in">{t("ledger.moneyIn")}</option>
-                    <option value="out">{t("ledger.moneyOut")}</option>
-                  </select>
-                </label>
-                <label className="block">
-                  <span className="mb-1.5 block text-xs font-medium text-[#68796e] dark:text-[#aab7ad]">{t("common.amount")}</span>
-                  <input inputMode="decimal" value={draft.amount} onChange={(event) => setDraft({ ...draft, amount: event.target.value })} className={colors.input} required />
-                </label>
-                <label className="block">
-                  <span className="mb-1.5 block text-xs font-medium text-[#68796e] dark:text-[#aab7ad]">{t("common.date")}</span>
-                  <input type="date" value={draft.date} onChange={(event) => setDraft({ ...draft, date: event.target.value })} className={colors.input} required />
-                </label>
+            <form onSubmit={saveDraft} className="space-y-4">
+              {/* Fewer steps: direction is already chosen by the big
+                  receive/expense button; amount comes first and big. */}
+              <div className="grid grid-cols-2 gap-2.5" role="group" aria-label={t("ledger.direction")}>
+                <button type="button" aria-pressed={draft.direction === "in"} onClick={() => setDraft({ ...draft, direction: "in" })} className={`min-h-14 rounded-xl border-2 px-2 text-base font-bold ${draft.direction === "in" ? "border-emerald-600 bg-emerald-600 text-white" : "border-[#dce4ef] bg-white text-[#51627a] dark:border-[#33425b] dark:bg-[#101a2b] dark:text-[#bdc8d8]"}`}>{t("ledger.receive")}</button>
+                <button type="button" aria-pressed={draft.direction === "out"} onClick={() => setDraft({ ...draft, direction: "out" })} className={`min-h-14 rounded-xl border-2 px-2 text-base font-bold ${draft.direction === "out" ? "border-rose-600 bg-rose-600 text-white" : "border-[#dce4ef] bg-white text-[#51627a] dark:border-[#33425b] dark:bg-[#101a2b] dark:text-[#bdc8d8]"}`}>{t("ledger.expense")}</button>
               </div>
               <label className="block">
-                <span className="mb-1.5 block text-xs font-medium text-[#68796e] dark:text-[#aab7ad]">{t("ledger.notes")}</span>
-                <textarea value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} className={`${colors.input} h-24 resize-none py-3`} />
+                <span className="mb-1.5 block text-sm font-semibold text-[#51627a] dark:text-[#c4d0e2]">{t("ledger.amountFirst")}</span>
+                <input autoFocus inputMode="decimal" value={draft.amount} onChange={(event) => setDraft({ ...draft, amount: event.target.value })} className={`${colors.input} min-h-16 text-2xl font-bold tabular-nums`} required />
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-sm font-semibold text-[#51627a] dark:text-[#c4d0e2]">{t("ledger.description")}</span>
+                <input value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} className={colors.input} required />
+              </label>
+              <div>
+                <label className="block">
+                  <span className="mb-1.5 block text-sm font-semibold text-[#51627a] dark:text-[#c4d0e2]">{t("ledger.category")}</span>
+                  <input value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })} className={colors.input} required />
+                </label>
+                {knownCategories.length > 0 ? (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {knownCategories.map((category) => (
+                      <button key={category} type="button" onClick={() => setDraft({ ...draft, category })} className="min-h-11 rounded-full border border-[#dce4ef] bg-white px-4 text-sm font-semibold text-[#51627a] dark:border-[#33425b] dark:bg-[#101a2b] dark:text-[#bdc8d8]">{category}</button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+              <label className="block">
+                <span className="mb-1.5 block text-sm font-semibold text-[#51627a] dark:text-[#c4d0e2]">{t("common.date")}</span>
+                <input type="date" value={draft.date} onChange={(event) => setDraft({ ...draft, date: event.target.value })} className={colors.input} required />
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-sm font-semibold text-[#51627a] dark:text-[#c4d0e2]">{t("ledger.notes")}</span>
+                <textarea value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} className={`${colors.input} h-20 resize-none py-3`} />
               </label>
               {saveError ? <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-200">{saveError}</p> : null}
               <div className="flex gap-2 pt-1">
-                <Button type="button" variant="outline" onClick={() => setDraft(null)} className="h-12 flex-1 rounded-xl">{t("common.cancel")}</Button>
-                <Button type="submit" className="h-12 flex-1 rounded-xl">{t("common.saveEntry")}</Button>
+                <Button type="button" variant="outline" onClick={() => setDraft(null)} className="min-h-12 flex-1 rounded-xl text-base font-semibold">{t("common.cancel")}</Button>
+                <Button type="submit" className="min-h-14 flex-1 rounded-xl text-base font-bold">{t("common.saveEntry")}</Button>
               </div>
             </form>
           </section>
@@ -732,7 +795,7 @@ export default function LedgerWorkspace() {
             <p className="mt-2 text-sm leading-6 text-[#718098] dark:text-[#a7b3c8]">{t("ledger.deleteDescription")}</p>
             {saveError ? <p role="alert" className="mt-3 text-xs font-medium text-rose-700 dark:text-rose-300">{saveError}</p> : null}
             <div className="mt-5 flex gap-2">
-              <Button type="button" variant="outline" onClick={() => setDeleteId(null)} className="h-12 flex-1 rounded-xl">{t("common.cancel")}</Button>
+              <Button type="button" variant="outline" onClick={() => setDeleteId(null)} className="min-h-12 flex-1 rounded-xl text-base font-semibold">{t("common.cancel")}</Button>
               <Button type="button" onClick={deleteEntry} className="h-12 flex-1 rounded-xl bg-rose-600 text-white hover:bg-rose-700">{t("trading.action.delete")}</Button>
             </div>
           </section>
@@ -755,7 +818,7 @@ export default function LedgerWorkspace() {
             </div>
             {transferError ? <p role="alert" className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-200">{transferError}</p> : null}
             <div className="mt-5 flex gap-2">
-              <Button type="button" variant="outline" disabled={transferBusy} autoFocus onClick={() => { setPendingRestore(null); setTransferError(null) }} className="h-12 flex-1 rounded-xl">{t("common.cancel")}</Button>
+              <Button type="button" variant="outline" disabled={transferBusy} autoFocus onClick={() => { setPendingRestore(null); setTransferError(null) }} className="min-h-12 flex-1 rounded-xl text-base font-semibold">{t("common.cancel")}</Button>
               <Button type="button" disabled={transferBusy} onClick={confirmRestore} className="h-12 flex-1 rounded-xl bg-rose-600 text-white hover:bg-rose-700">
                 {transferBusy ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : t("ledger.restore.confirm")}
               </Button>
@@ -768,5 +831,11 @@ export default function LedgerWorkspace() {
 }
 
 function LoaderText() {
-  return <span className="text-sm text-[#718098] dark:text-[#a7b3c8]">Loading...</span>
+  const { t } = useLanguage()
+  return (
+    <span role="status" className="flex items-center gap-3 text-base font-semibold text-[#51627a] dark:text-[#bdc8d8]">
+      <LoaderCircle aria-hidden="true" className="size-6 animate-spin" />
+      {t("dashboard.loading")}
+    </span>
+  )
 }
