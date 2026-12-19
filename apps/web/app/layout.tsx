@@ -33,6 +33,8 @@ export const metadata: Metadata = {
 }
 
 export const viewport: Viewport = {
+  // Required for env(safe-area-inset-bottom) on the mobile bottom nav.
+  viewportFit: "cover",
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#f1f5fb" },
     { media: "(prefers-color-scheme: dark)", color: "#0b1321" },

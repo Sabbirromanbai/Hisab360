@@ -50,7 +50,7 @@ export default function PrimaryNavigation({
             (label === "navigation.ledger" && active === "Ledger") ||
             (label === "navigation.settings" && active === "Settings")
           const className = mobile
-            ? `flex min-h-16 w-full min-w-0 flex-col items-center justify-center gap-1 rounded-2xl px-0.5 text-[11px] leading-tight font-bold transition-colors ${
+            ? `relative flex min-h-16 w-full min-w-0 flex-col items-center justify-center gap-1 rounded-2xl px-0.5 text-xs leading-tight font-bold transition-colors focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:outline-none ${
                 isActive
                   ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-400/10 dark:text-emerald-200"
                   : "text-[#77869c] hover:bg-slate-100 hover:text-[#344761] dark:text-[#9aa8be] dark:hover:bg-white/[0.05] dark:hover:text-white"
@@ -69,6 +69,9 @@ export default function PrimaryNavigation({
                   aria-current={isActive ? "page" : undefined}
                   className={className}
                 >
+                  {mobile && isActive ? (
+                    <span aria-hidden="true" className="absolute top-1 h-1 w-8 rounded-full bg-emerald-500" />
+                  ) : null}
                   <Icon
                     aria-hidden="true"
                     className="size-6 shrink-0"

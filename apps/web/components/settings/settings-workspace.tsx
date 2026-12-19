@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react"
 import Link from "next/link"
-import { CalendarDays, CloudUpload, Languages, LogOut, Moon, RefreshCw, Sun, UserRound, Wallet } from "lucide-react"
+import { CalendarDays, CloudUpload, Languages, LogOut, Moon, RefreshCw, Sun, UserRound, UsersRound, Wallet } from "lucide-react"
 import { useTheme } from "next-themes"
 import CurrentDate from "@/components/current-date"
 import LanguageSwitcher from "@/components/language-switcher"
@@ -19,6 +19,10 @@ import {
   saveDisplayName,
 } from "@/lib/settings/display-name"
 
+/** Shamiti code reads this key; keep the name exactly as agreed. */
+export const SHAMITI_MONTHLY_RATE_KEY = "hisab360-shamiti-monthly-rate"
+export const SHAMITI_MONTHLY_RATE_DEFAULT = 1500
+
 const surface = {
   page: "bg-[#f1f5fb] text-[#172338] dark:bg-[#0b1321] dark:text-[#edf3ff]",
   panel:
@@ -32,6 +36,7 @@ export default function SettingsWorkspace() {
   const sync = useSync()
   const [themeMounted, setThemeMounted] = useState(false)
   const [displayName, setDisplayName] = useState("")
+  const [shamitiRate, setShamitiRate] = useState(String(SHAMITI_MONTHLY_RATE_DEFAULT))
   const [signingOut, setSigningOut] = useState(false)
 
   async function handleSyncNow() {
@@ -54,11 +59,28 @@ export default function SettingsWorkspace() {
   useEffect(() => {
     setThemeMounted(true)
     setDisplayName(loadDisplayName(window.localStorage))
+    const savedRate = Number(window.localStorage.getItem(SHAMITI_MONTHLY_RATE_KEY))
+    if (Number.isFinite(savedRate) && savedRate > 0) setShamitiRate(String(savedRate))
   }, [])
 
   function saveDisplayNameSetting() {
     try {
       setDisplayName(saveDisplayName(window.localStorage, displayName))
+      toast.success(t("toast.settingsSaved"))
+    } catch {
+      toast.error(t("toast.storageWriteFailed"))
+    }
+  }
+
+  function saveShamitiRate() {
+    const rate = Number(shamitiRate)
+    if (!Number.isFinite(rate) || rate <= 0) {
+      toast.error(locale === "bn" ? "সঠিক টাকার পরিমাণ দিন" : "Enter a valid amount")
+      return
+    }
+    try {
+      window.localStorage.setItem(SHAMITI_MONTHLY_RATE_KEY, String(Math.round(rate)))
+      setShamitiRate(String(Math.round(rate)))
       toast.success(t("toast.settingsSaved"))
     } catch {
       toast.error(t("toast.storageWriteFailed"))
@@ -187,6 +209,31 @@ export default function SettingsWorkspace() {
               </label>
               <button type="button" onClick={saveDisplayNameSetting} className="mt-3 flex min-h-12 w-full items-center justify-center rounded-xl bg-emerald-600 px-3 text-sm font-bold text-white transition-colors hover:bg-emerald-700">
                 {t("settings.saveDisplayName")}
+              </button>
+            </section>
+
+            <section className={`${surface.panel} p-5`}>
+              <div className="flex items-center gap-3">
+                <div className="flex size-10 items-center justify-center rounded-[14px] bg-emerald-100 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300"><UsersRound className="size-5" /></div>
+                <div>
+                  <h2 className="text-[15px] font-semibold text-[#1b2a40] dark:text-[#f1f5ff]">সমিতি: প্রতি শেয়ার মাসিক টাকা</h2>
+                  <p className="mt-1 text-xs text-[#718098] dark:text-[#a7b3c8]">{locale === "bn" ? "প্রতি মাসে এক শেয়ারের জন্য কত টাকা দিতে হয়" : "Monthly amount for one Shamiti share"}</p>
+                </div>
+              </div>
+              <label className="mt-5 block">
+                <span className="mb-1.5 block text-xs font-medium text-[#51627a] dark:text-[#a7b3c8]">সমিতি: প্রতি শেয়ার মাসিক টাকা (৳)</span>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  step={1}
+                  value={shamitiRate}
+                  onChange={(event) => setShamitiRate(event.target.value)}
+                  className="h-12 w-full rounded-xl border border-[#dce4ef] bg-white px-3 text-base font-bold text-[#203049] outline-none transition-colors focus-visible:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500/20 dark:border-[#33425b] dark:bg-[#101a2b] dark:text-white dark:focus-visible:border-emerald-400"
+                />
+              </label>
+              <button type="button" onClick={saveShamitiRate} className="mt-3 flex min-h-12 w-full items-center justify-center rounded-xl bg-emerald-600 px-3 text-sm font-bold text-white transition-colors hover:bg-emerald-700">
+                {locale === "bn" ? "সেভ করুন" : "Save"}
               </button>
             </section>
 

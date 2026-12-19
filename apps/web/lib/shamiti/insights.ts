@@ -1,5 +1,71 @@
-import { sumMoney } from "./money"
+import { moneyFromTaka, sumMoney } from "./money"
 import type { MoneyMinor, ShamitiData, ShareRecord } from "./types"
+
+/**
+ * Monthly installment rate (per share, per month) — the single source.
+ *
+ * The workbook has no configured rate, so due is calculated with this
+ * default (which matches the pattern in the records) unless the owner
+ * saves a different rate in Settings. The saved value lives in
+ * localStorage under this key, as a plain taka amount, e.g. "1500".
+ */
+export const SHAMITI_MONTHLY_RATE_STORAGE_KEY = "hisab360-shamiti-monthly-rate"
+export const DEFAULT_SHAMITI_MONTHLY_RATE_TAKA = 1_500
+export const DEFAULT_SHAMITI_MONTHLY_RATE: MoneyMinor = moneyFromTaka(
+  DEFAULT_SHAMITI_MONTHLY_RATE_TAKA
+)
+
+export type MonthlyRateSource = "setting" | "inferred" | "default"
+
+export type MonthlyRate = {
+  /** Rate per share per month, in poisha. */
+  amount: MoneyMinor
+  source: MonthlyRateSource
+}
+
+/**
+ * Read the owner-saved monthly rate (taka per share) from storage.
+ * Returns null when nothing valid is saved, so callers can fall back
+ * to the inferred/default rate. Never throws on a bad saved value.
+ */
+export function readSavedMonthlyRate(
+  storage: { getItem: (key: string) => string | null } | null | undefined
+): MoneyMinor | null {
+  let raw: string | null
+  try {
+    raw = storage?.getItem(SHAMITI_MONTHLY_RATE_STORAGE_KEY) ?? null
+  } catch {
+    return null
+  }
+  if (raw === null || raw.trim() === "") return null
+  let taka: unknown = Number(raw)
+  if (!Number.isFinite(taka)) {
+    try {
+      const parsed: unknown = JSON.parse(raw)
+      if (parsed !== null && typeof parsed === "object") {
+        const record = parsed as Record<string, unknown>
+        taka = record.amountTaka ?? record.taka ?? record.amount
+      }
+    } catch {
+      return null
+    }
+  }
+  if (typeof taka !== "number" || !Number.isFinite(taka) || taka <= 0) {
+    return null
+  }
+  const poisha = Math.round(taka * 100)
+  return Number.isSafeInteger(poisha) && poisha > 0 ? poisha : null
+}
+
+/** Saved setting wins, then the inferred pattern, then the default. */
+export function resolveMonthlyRate(
+  saved: MoneyMinor | null,
+  inferred: ExpectedInstallment | null
+): MonthlyRate {
+  if (saved !== null && saved > 0) return { amount: saved, source: "setting" }
+  if (inferred !== null) return { amount: inferred.amount, source: "inferred" }
+  return { amount: DEFAULT_SHAMITI_MONTHLY_RATE, source: "default" }
+}
 
 /**
  * Read-only views over the existing share records.
@@ -61,6 +127,17 @@ export type MonthDue = {
   shortfall: MoneyMinor
 }
 
+/** How much of the selected month is paid: all, some, or none. */
+export type MonthPaymentStatus = "paid" | "part-paid" | "unpaid"
+
+export function monthPaymentStatus(
+  paid: MoneyMinor,
+  shortfall: MoneyMinor
+): MonthPaymentStatus {
+  if (shortfall <= 0) return "paid"
+  return paid > 0 ? "part-paid" : "unpaid"
+}
+
 export type ShareDue = {
   record: ShareRecord
   /** Installments paid from January through `throughMonth`. */
@@ -74,6 +151,7 @@ export type ShareDue = {
   /** Amount still missing for `throughMonth` itself. */
   currentMonthShortfall: MoneyMinor
   currentMonthPaid: MoneyMinor
+  currentMonthStatus: MonthPaymentStatus
 }
 
 export function shareDue(
@@ -105,6 +183,10 @@ export function shareDue(
     unpaidMonths,
     currentMonthShortfall: Math.max(0, expectedMonthly - currentMonthPaid),
     currentMonthPaid,
+    currentMonthStatus: monthPaymentStatus(
+      currentMonthPaid,
+      Math.max(0, expectedMonthly - currentMonthPaid)
+    ),
   }
 }
 
@@ -123,6 +205,12 @@ export type PersonGroup = {
   totalDue: MoneyMinor
   /** Still missing for the selected month itself, all shares. */
   currentMonthShortfall: MoneyMinor
+  /** Paid for the selected month itself, all shares. */
+  currentMonthPaid: MoneyMinor
+  /** Expected for the selected month itself (rate × shares). */
+  currentMonthExpected: MoneyMinor
+  /** paid / part-paid (some shares or some money) / unpaid (nothing). */
+  currentMonthStatus: MonthPaymentStatus
   totalAcc: MoneyMinor
   totalFine: MoneyMinor
 }
@@ -147,6 +235,9 @@ export function groupSharesByPerson(
         paidThrough: 0,
         totalDue: 0,
         currentMonthShortfall: 0,
+        currentMonthPaid: 0,
+        currentMonthExpected: 0,
+        currentMonthStatus: "unpaid",
         totalAcc: 0,
         totalFine: 0,
       }
@@ -162,6 +253,12 @@ export function groupSharesByPerson(
     group.paidThrough += due.paidThrough
     group.totalDue += due.due
     group.currentMonthShortfall += due.currentMonthShortfall
+    group.currentMonthPaid += due.currentMonthPaid
+    group.currentMonthExpected += expectedMonthly
+    group.currentMonthStatus = monthPaymentStatus(
+      group.currentMonthPaid,
+      group.currentMonthShortfall
+    )
     group.totalAcc += record.acc ?? 0
     group.totalFine += sumMoney(record.fines)
   }
@@ -169,7 +266,10 @@ export function groupSharesByPerson(
 }
 
 export type DueDashboard = {
+  /** Inferred pattern, kept so the UI can explain the assumption. */
   expected: ExpectedInstallment | null
+  /** Rate actually used for every due figure below. */
+  monthlyRate: MonthlyRate
   throughMonth: number
   people: PersonGroup[]
   /** People who have not fully paid the selected month, biggest due first. */
@@ -180,18 +280,21 @@ export type DueDashboard = {
 
 export function buildDueDashboard(
   data: ShamitiData,
-  throughMonth: number
+  throughMonth: number,
+  savedMonthlyRate?: MoneyMinor | null
 ): DueDashboard {
   const expected = inferExpectedMonthlyInstallment(data.records)
+  const monthlyRate = resolveMonthlyRate(savedMonthlyRate ?? null, expected)
   const people = groupSharesByPerson(
     data.records,
-    expected?.amount ?? 0,
+    monthlyRate.amount,
     throughMonth
   )
   const byDueDesc = (a: PersonGroup, b: PersonGroup) =>
     b.totalDue - a.totalDue || a.name.localeCompare(b.name)
   return {
     expected,
+    monthlyRate,
     throughMonth,
     people: [...people].sort(byDueDesc),
     notPaidThisMonth: people
@@ -308,48 +411,77 @@ export function accByMonth(data: ShamitiData, record: ShareRecord): AccByMonth {
 
 export type ReconciliationMonth = {
   monthIndex: number
-  /** Installments + fines collected this month. */
+  /** (+) Installments + fines collected this month. */
   collection: MoneyMinor
+  /**
+   * Bank deposit written in the separate bank table for this month.
+   * Shown for reference only: the workbook's Net Balance formula does
+   * not add it again, or the same money would be counted twice.
+   */
   bankDeposit: MoneyMinor
+  /** (+) Cash deposit: separate money in, outside the collection. */
   cashDeposit: MoneyMinor
+  /** (−) Cheque withdrawal this month. */
   withdrawal: MoneyMinor
-  /** bank + cash + withdrawals — where the collection should have gone. */
-  accounted: MoneyMinor
-  /** collection − accounted. Non-zero needs checking. */
-  difference: MoneyMinor
-  bankOpening: MoneyMinor
-  bankClosing: MoneyMinor
-  /** Running cash in hand: collection + cash deposits − bank deposits − withdrawals. */
-  cashInHand: MoneyMinor
+  /** collection + cashDeposit − withdrawal (this month's movement). */
+  netChange: MoneyMinor
+  /** আগের ব্যালেন্স: running net balance before this month. */
+  previousNetBalance: MoneyMinor
+  /** previousNetBalance + netChange. */
+  runningNetBalance: MoneyMinor
+}
+
+export type BankLedgerSummary = {
+  /** আগের ব্যালেন্স / Opening balance: first ledger row's BL. */
+  opening: MoneyMinor
+  hasOpening: boolean
+  /** Withdrawals written in the bank ledger itself (not cheque row). */
+  totalWithdrawals: MoneyMinor
+  /** Deposits written in the bank ledger itself. */
+  totalDeposits: MoneyMinor
+  /** opening − withdrawals + deposits. */
+  closing: MoneyMinor
+  /** Last ledger row's running total (GT), as written in the workbook. */
+  reportedClosing: MoneyMinor | null
 }
 
 export type Reconciliation = {
-  /** Opening bank balance from the original ledger's first row (0 if none). */
-  openingBank: MoneyMinor
-  hasOpeningBank: boolean
   months: ReconciliationMonth[]
   totalCollection: MoneyMinor
+  /** Separate bank-table deposits; not part of the net formula. */
   totalBankDeposits: MoneyMinor
   totalCashDeposits: MoneyMinor
   totalWithdrawals: MoneyMinor
-  totalAccounted: MoneyMinor
-  totalDifference: MoneyMinor
-  closingBank: MoneyMinor
-  cashInHand: MoneyMinor
+  /**
+   * collection − withdrawals. Negative simply means withdrawals were
+   * bigger than this period's collection; the cash deposits / earlier
+   * money cover the rest. It is not an error by itself.
+   */
+  balanceBeforeCash: MoneyMinor
+  /** balanceBeforeCash + cash deposits = the workbook Net Balance. */
+  netBalance: MoneyMinor
+  bankLedger: BankLedgerSummary
 }
 
 /**
- * Bank/cash reconciliation with month-to-month carry-forward.
- * Bank closing = previous closing + bank deposit − cheque withdrawal.
- * The headline check is: collection = bank + cash + withdrawals;
- * any difference is returned (and highlighted in the UI), never hidden.
+ * Bank/cash reconciliation, following the workbook's own arithmetic
+ * line by line (no amounts are changed or invented):
+ *
+ *   Net Balance = collection (installments + fines)
+ *               + cash deposits        (separate money in)
+ *               − cheque withdrawals
+ *
+ * Cash deposits and cheque withdrawals are much larger than one year's
+ * collection because they also move earlier/previous money — that is
+ * why "collection = bank + cash + withdrawals" was wrong and showed a
+ * huge false difference. Bank-table deposits are not added on top
+ * (double count), and the bank ledger is reconciled separately:
+ *
+ *   Bank closing = opening balance (আগের ব্যালেন্স)
+ *                − ledger withdrawals + ledger deposits
  */
 export function reconcileBankCash(data: ShamitiData): Reconciliation {
-  const openingBank = data.bankLedgerRows[0]?.openingBalance ?? 0
-  const hasOpeningBank = data.bankLedgerRows[0]?.openingBalance != null
-
-  let bankBalance = openingBank
-  let cashInHand = 0
+  let runningNetBalance = 0
   const months: ReconciliationMonth[] = Array.from(
     { length: 12 },
     (_, monthIndex) => {
@@ -362,21 +494,18 @@ export function reconcileBankCash(data: ShamitiData): Reconciliation {
       const bankDeposit = data.bankMonths[monthIndex]?.deposit ?? 0
       const cashDeposit = data.cashDeposits[monthIndex] ?? 0
       const withdrawal = data.chequeWithdrawals[monthIndex] ?? 0
-      const accounted = bankDeposit + cashDeposit + withdrawal
-      const bankOpening = bankBalance
-      bankBalance = bankOpening + bankDeposit - withdrawal
-      cashInHand += collection + cashDeposit - bankDeposit - withdrawal
+      const netChange = collection + cashDeposit - withdrawal
+      const previousNetBalance = runningNetBalance
+      runningNetBalance = previousNetBalance + netChange
       return {
         monthIndex,
         collection,
         bankDeposit,
         cashDeposit,
         withdrawal,
-        accounted,
-        difference: collection - accounted,
-        bankOpening,
-        bankClosing: bankBalance,
-        cashInHand,
+        netChange,
+        previousNetBalance,
+        runningNetBalance,
       }
     }
   )
@@ -385,20 +514,30 @@ export function reconcileBankCash(data: ShamitiData): Reconciliation {
   const totalBankDeposits = sumMoney(months.map((month) => month.bankDeposit))
   const totalCashDeposits = sumMoney(months.map((month) => month.cashDeposit))
   const totalWithdrawals = sumMoney(months.map((month) => month.withdrawal))
-  const totalAccounted =
-    totalBankDeposits + totalCashDeposits + totalWithdrawals
+  const balanceBeforeCash = totalCollection - totalWithdrawals
+
+  const opening = data.bankLedgerRows[0]?.openingBalance ?? 0
+  const ledgerWithdrawals = sumMoney(
+    data.bankLedgerRows.map((row) => row.withdrawal)
+  )
+  const ledgerDeposits = sumMoney(data.bankLedgerRows.map((row) => row.deposit))
+  const lastLedgerRow = data.bankLedgerRows[data.bankLedgerRows.length - 1]
 
   return {
-    openingBank,
-    hasOpeningBank,
     months,
     totalCollection,
     totalBankDeposits,
     totalCashDeposits,
     totalWithdrawals,
-    totalAccounted,
-    totalDifference: totalCollection - totalAccounted,
-    closingBank: bankBalance,
-    cashInHand,
+    balanceBeforeCash,
+    netBalance: balanceBeforeCash + totalCashDeposits,
+    bankLedger: {
+      opening,
+      hasOpening: data.bankLedgerRows[0]?.openingBalance != null,
+      totalWithdrawals: ledgerWithdrawals,
+      totalDeposits: ledgerDeposits,
+      closing: opening - ledgerWithdrawals + ledgerDeposits,
+      reportedClosing: lastLedgerRow?.runningTotal ?? null,
+    },
   }
 }

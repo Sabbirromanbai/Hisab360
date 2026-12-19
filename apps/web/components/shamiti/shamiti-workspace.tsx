@@ -58,7 +58,9 @@ import {
   buildDueDashboard,
   findDuplicateInstallment,
   normalizePersonName,
+  readSavedMonthlyRate,
   reconcileBankCash,
+  SHAMITI_MONTHLY_RATE_STORAGE_KEY,
   type PersonGroup,
 } from "@/lib/shamiti/insights"
 import { loadLastSyncedAt } from "@/lib/sync/meta"
@@ -472,16 +474,22 @@ function PersonCard({
           </span>
           <span
             className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[11px] font-bold ${
-              person.currentMonthShortfall > 0
+              person.currentMonthStatus === "unpaid"
                 ? "bg-rose-50 text-rose-800 dark:bg-rose-400/10 dark:text-rose-200"
-                : "bg-emerald-50 text-emerald-800 dark:bg-emerald-400/10 dark:text-emerald-200"
+                : person.currentMonthStatus === "part-paid"
+                  ? "bg-amber-50 text-amber-800 dark:bg-amber-400/10 dark:text-amber-200"
+                  : "bg-emerald-50 text-emerald-800 dark:bg-emerald-400/10 dark:text-emerald-200"
             }`}
           >
-            {person.currentMonthShortfall > 0
-              ? sText(locale, "notPaidThisMonth", {
+            {person.currentMonthStatus === "part-paid"
+              ? sText(locale, "partPaidThisMonth", {
                   amount: formatMoney(person.currentMonthShortfall),
                 })
-              : sText(locale, "paidThisMonth")}
+              : person.currentMonthStatus === "unpaid"
+                ? sText(locale, "notPaidAtAllThisMonth", {
+                    amount: formatMoney(person.currentMonthShortfall),
+                  })
+                : sText(locale, "paidThisMonth")}
           </span>
         </span>
         <span className="shrink-0 text-right">
@@ -1576,33 +1584,37 @@ function MonthlyBankMobile({
               />
               <div className="grid gap-1 rounded-xl bg-white px-3 py-2.5 text-xs font-semibold text-[#344761] dark:bg-[#101a2b] dark:text-[#e1e8f4]">
                 <span className="flex justify-between gap-2">
-                  <span>{sText(locale, "monthOpening")}</span>
+                  <span>{sText(locale, "monthPreviousBalance")}</span>
                   <span className="tabular-nums">
-                    {formatMoney(recon.months[monthIndex]?.bankOpening ?? 0)}
+                    {formatMoney(
+                      recon.months[monthIndex]?.previousNetBalance ?? 0
+                    )}
                   </span>
                 </span>
                 <span className="flex justify-between gap-2">
-                  <span>{sText(locale, "monthClosing")}</span>
+                  <span>+ {sText(locale, "collection")}</span>
                   <span className="tabular-nums">
-                    {formatMoney(recon.months[monthIndex]?.bankClosing ?? 0)}
+                    {formatMoney(recon.months[monthIndex]?.collection ?? 0)}
                   </span>
                 </span>
                 <span className="flex justify-between gap-2">
-                  <span>{sText(locale, "cashInHand")}</span>
+                  <span>+ {t("common.cashDeposit")}</span>
                   <span className="tabular-nums">
-                    {formatMoney(recon.months[monthIndex]?.cashInHand ?? 0)}
+                    {formatMoney(recon.months[monthIndex]?.cashDeposit ?? 0)}
                   </span>
                 </span>
-                <span
-                  className={`flex justify-between gap-2 ${
-                    (recon.months[monthIndex]?.difference ?? 0) !== 0
-                      ? "font-bold text-rose-700 dark:text-rose-300"
-                      : "text-emerald-700 dark:text-emerald-300"
-                  }`}
-                >
-                  <span>{sText(locale, "difference")}</span>
+                <span className="flex justify-between gap-2">
+                  <span>− {t("common.chequeWithdrawal")}</span>
                   <span className="tabular-nums">
-                    {formatMoney(recon.months[monthIndex]?.difference ?? 0)}
+                    {formatMoney(recon.months[monthIndex]?.withdrawal ?? 0)}
+                  </span>
+                </span>
+                <span className="flex justify-between gap-2 border-t border-[#e4eaf2] pt-1 font-bold dark:border-[#33425b]">
+                  <span>{sText(locale, "monthRunningNet")}</span>
+                  <span className="tabular-nums">
+                    {formatMoney(
+                      recon.months[monthIndex]?.runningNetBalance ?? 0
+                    )}
                   </span>
                 </span>
               </div>
@@ -1668,7 +1680,25 @@ function BankAndCash({
 }) {
   const { locale, t } = useLanguage()
   const recon = reconcileBankCash(data)
-  const differenceBad = recon.totalDifference !== 0
+  const ledger = recon.bankLedger
+
+  const equationLines = [
+    {
+      label: sText(locale, "collectionLine"),
+      sign: "",
+      value: recon.totalCollection,
+    },
+    {
+      label: sText(locale, "cashDepositLine"),
+      sign: "+",
+      value: recon.totalCashDeposits,
+    },
+    {
+      label: sText(locale, "withdrawalLine"),
+      sign: "−",
+      value: recon.totalWithdrawals,
+    },
+  ]
 
   return (
     <Disclosure
@@ -1679,18 +1709,18 @@ function BankAndCash({
       <div className="mb-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         <FinanceMiniCard
           label={sText(locale, "openingBank")}
-          value={formatMoney(recon.openingBank)}
+          value={formatMoney(ledger.opening)}
           tone="violet"
         />
         <FinanceMiniCard
-          label={sText(locale, "bankNow")}
-          value={formatMoney(recon.closingBank)}
-          tone={recon.closingBank < 0 ? "rose" : "emerald"}
+          label={sText(locale, "bankLedgerClosing")}
+          value={formatMoney(ledger.closing)}
+          tone={ledger.closing < 0 ? "rose" : "emerald"}
         />
         <FinanceMiniCard
-          label={sText(locale, "cashInHand")}
-          value={formatMoney(recon.cashInHand)}
-          tone={recon.cashInHand < 0 ? "rose" : "amber"}
+          label={sText(locale, "netBalanceExplained")}
+          value={formatMoney(recon.netBalance)}
+          tone={recon.netBalance < 0 ? "rose" : "amber"}
         />
         <FinanceMiniCard
           label={sText(locale, "collection")}
@@ -1699,46 +1729,48 @@ function BankAndCash({
         />
       </div>
 
-      <div
-        className={`mb-4 rounded-[18px] border p-4 ${
-          differenceBad
-            ? "border-rose-300 bg-rose-50 dark:border-rose-400/30 dark:bg-rose-400/10"
-            : "border-emerald-200 bg-emerald-50 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08]"
-        }`}
-      >
+      <div className="mb-4 rounded-[18px] border border-emerald-200 bg-emerald-50 p-4 dark:border-emerald-400/20 dark:bg-emerald-400/[0.08]">
         <p className="text-sm font-bold text-[#1b2a40] dark:text-white">
           {sText(locale, "equation")}
         </p>
-        <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-base font-semibold text-[#344761] tabular-nums dark:text-[#e1e8f4]">
-          <span>{formatMoney(recon.totalCollection)}</span>
-          <span aria-hidden="true">=</span>
-          <span>{formatMoney(recon.totalBankDeposits)}</span>
-          <span aria-hidden="true">+</span>
-          <span>{formatMoney(recon.totalCashDeposits)}</span>
-          <span aria-hidden="true">+</span>
-          <span>{formatMoney(recon.totalWithdrawals)}</span>
-        </p>
-        <p
-          className={`mt-2 text-lg font-bold tabular-nums ${
-            differenceBad
-              ? "text-rose-700 dark:text-rose-300"
-              : "text-emerald-700 dark:text-emerald-300"
-          }`}
-        >
-          {differenceBad
-            ? `${sText(locale, "difference")}: ${formatMoney(recon.totalDifference)}`
-            : sText(locale, "differenceOk")}
-        </p>
-        {differenceBad ? (
-          <p className="mt-1 text-xs leading-5 text-[#5b6b82] dark:text-[#bdc8da]">
-            {sText(locale, "differenceNote")}
+        <div className="mt-2 grid gap-1.5 text-sm font-semibold text-[#344761] dark:text-[#e1e8f4]">
+          {equationLines.map((line) => (
+            <span key={line.label} className="flex justify-between gap-3">
+              <span>
+                {line.sign ? `${line.sign} ` : ""}
+                {line.label}
+              </span>
+              <span className="tabular-nums">{formatMoney(line.value)}</span>
+            </span>
+          ))}
+          <span className="flex justify-between gap-3 border-t border-emerald-200 pt-1.5 text-base font-bold text-[#1b2a40] dark:border-emerald-400/20 dark:text-white">
+            <span>= {sText(locale, "netBalanceLine")}</span>
+            <span className="tabular-nums">
+              {formatMoney(recon.netBalance)}
+            </span>
+          </span>
+        </div>
+        {recon.balanceBeforeCash < 0 ? (
+          <p className="mt-2 text-xs leading-5 text-[#5b6b82] dark:text-[#bdc8da]">
+            {sText(locale, "balanceBeforeCashNote", {
+              amount: formatMoney(recon.balanceBeforeCash),
+            })}
           </p>
         ) : null}
-        {recon.closingBank < 0 ? (
-          <p className="mt-1 text-xs leading-5 font-semibold text-rose-800 dark:text-rose-200">
-            {sText(locale, "bankNegativeNote")}
-          </p>
-        ) : null}
+        <p className="mt-1 text-xs leading-5 text-[#5b6b82] dark:text-[#bdc8da]">
+          {sText(locale, "bankDepositSeparateNote", {
+            amount: formatMoney(recon.totalBankDeposits),
+          })}
+        </p>
+        <p className="mt-2 text-xs leading-5 font-semibold text-[#344761] dark:text-[#e1e8f4]">
+          {sText(locale, "bankLedgerTitle")}:{" "}
+          {sText(locale, "bankLedgerEquation", {
+            opening: formatMoney(ledger.opening),
+            withdrawals: formatMoney(ledger.totalWithdrawals),
+            deposits: formatMoney(ledger.totalDeposits),
+            closing: formatMoney(ledger.closing),
+          })}
+        </p>
       </div>
 
       <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -1760,7 +1792,7 @@ function BankAndCash({
           tone="rose"
         />
         <FinanceMiniCard
-          label={t("shamiti.bank.netBalance")}
+          label={sText(locale, "netBalanceExplained")}
           value={formatMoney(summary.netBalance)}
           tone="amber"
         />
@@ -1773,13 +1805,14 @@ function BankAndCash({
           <thead>
             <tr className="border-b border-[#e7edf5] text-[10px] font-bold tracking-wide text-[#74839a] uppercase dark:border-[#2d3b53] dark:text-[#9eabc0]">
               <th className="px-3 py-3">{t("common.month")}</th>
-              <th className="px-3 py-3">{sText(locale, "collection")}</th>
-              <th className="px-3 py-3">{t("common.bankDeposit")}</th>
-              <th className="px-3 py-3">{t("common.cashDeposit")}</th>
-              <th className="px-3 py-3">{t("common.chequeWithdrawal")}</th>
-              <th className="px-3 py-3">{sText(locale, "difference")}</th>
-              <th className="px-3 py-3">{sText(locale, "monthOpening")}</th>
-              <th className="px-3 py-3">{sText(locale, "monthClosing")}</th>
+              <th className="px-3 py-3">
+                {sText(locale, "monthPreviousBalance")}
+              </th>
+              <th className="px-3 py-3">+ {sText(locale, "collection")}</th>
+              <th className="px-3 py-3">+ {t("common.cashDeposit")}</th>
+              <th className="px-3 py-3">− {t("common.chequeWithdrawal")}</th>
+              <th className="px-3 py-3">{sText(locale, "bankDepositShort")}</th>
+              <th className="px-3 py-3">{sText(locale, "monthRunningNet")}</th>
             </tr>
           </thead>
           <tbody>
@@ -1795,22 +1828,13 @@ function BankAndCash({
                   <th className="px-3 py-2.5 font-semibold text-[#42536c] dark:text-[#d4deed]">
                     {getMonthLabel(monthIndex, t)}
                   </th>
+                  <td className="px-3 py-2.5 text-[#718098] tabular-nums dark:text-[#a7b3c8]">
+                    {formatMoney(
+                      recon.months[monthIndex]?.previousNetBalance ?? 0
+                    )}
+                  </td>
                   <td className="px-3 py-2.5 font-semibold text-[#344761] tabular-nums dark:text-[#e1e8f4]">
                     {formatMoney(recon.months[monthIndex]?.collection ?? 0)}
-                  </td>
-                  <td className="px-3 py-1.5">
-                    <BankTableValue
-                      label={`${getMonthLabel(monthIndex, t)} ${t("common.bankDeposit")}`}
-                      value={bank?.deposit ?? null}
-                      disabled={!canEdit}
-                      onEdit={() =>
-                        onEdit(
-                          "bank-deposit",
-                          monthIndex,
-                          bank?.deposit ?? null
-                        )
-                      }
-                    />
                   </td>
                   <td className="px-3 py-1.5">
                     <BankTableValue
@@ -1830,20 +1854,24 @@ function BankAndCash({
                       }
                     />
                   </td>
-                  <td
-                    className={`px-3 py-2.5 font-bold tabular-nums ${
-                      (recon.months[monthIndex]?.difference ?? 0) !== 0
-                        ? "bg-rose-50 text-rose-700 dark:bg-rose-400/10 dark:text-rose-300"
-                        : "text-emerald-700 dark:text-emerald-300"
-                    }`}
-                  >
-                    {formatMoney(recon.months[monthIndex]?.difference ?? 0)}
-                  </td>
-                  <td className="px-3 py-2.5 text-[#718098] tabular-nums dark:text-[#a7b3c8]">
-                    {formatMoney(recon.months[monthIndex]?.bankOpening ?? 0)}
+                  <td className="px-3 py-1.5">
+                    <BankTableValue
+                      label={`${getMonthLabel(monthIndex, t)} ${t("common.bankDeposit")}`}
+                      value={bank?.deposit ?? null}
+                      disabled={!canEdit}
+                      onEdit={() =>
+                        onEdit(
+                          "bank-deposit",
+                          monthIndex,
+                          bank?.deposit ?? null
+                        )
+                      }
+                    />
                   </td>
                   <td className="px-3 py-2.5 font-bold text-[#344761] tabular-nums dark:text-[#e1e8f4]">
-                    {formatMoney(recon.months[monthIndex]?.bankClosing ?? 0)}
+                    {formatMoney(
+                      recon.months[monthIndex]?.runningNetBalance ?? 0
+                    )}
                   </td>
                 </tr>
               )
@@ -2101,6 +2129,7 @@ export default function ShamitiWorkspace({
   const [memberOpen, setMemberOpen] = useState(false)
   const [showAllMembers, setShowAllMembers] = useState(false)
   const [dueMonth, setDueMonth] = useState(() => new Date().getMonth())
+  const [savedMonthlyRate, setSavedMonthlyRate] = useState<number | null>(null)
   const [expandedPeople, setExpandedPeople] = useState<ReadonlySet<string>>(
     new Set()
   )
@@ -2135,11 +2164,22 @@ export default function ShamitiWorkspace({
     () => getWorkbookDiscrepancies(data, summary),
     [data, summary]
   )
+  useEffect(() => {
+    const readRate = () =>
+      setSavedMonthlyRate(readSavedMonthlyRate(window.localStorage))
+    readRate()
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === SHAMITI_MONTHLY_RATE_STORAGE_KEY) readRate()
+    }
+    window.addEventListener("storage", onStorage)
+    return () => window.removeEventListener("storage", onStorage)
+  }, [])
+
   const dashboard = useMemo(
-    () => buildDueDashboard(data, dueMonth),
-    [data, dueMonth]
+    () => buildDueDashboard(data, dueMonth, savedMonthlyRate),
+    [data, dueMonth, savedMonthlyRate]
   )
-  const expectedMonthly = dashboard.expected?.amount ?? 0
+  const expectedMonthly = dashboard.monthlyRate.amount
   const filteredPeople = useMemo(() => {
     const query = normalizePersonName(search)
     if (!query) return dashboard.people
@@ -2759,15 +2799,22 @@ export default function ShamitiWorkspace({
               </div>
             </div>
 
-            {dashboard.expected ? (
-              <p className="mb-4 rounded-xl bg-slate-50 px-3 py-2.5 text-xs leading-5 text-[#5b6b82] dark:bg-white/[0.04] dark:text-[#bdc8da]">
-                {sText(locale, "expectedAssumption", {
-                  amount: formatMoney(dashboard.expected.amount),
-                  sample: dashboard.expected.sampleCount,
-                  total: dashboard.expected.totalPositive,
-                })}
-              </p>
-            ) : null}
+            <p className="mb-4 rounded-xl bg-slate-50 px-3 py-2.5 text-xs leading-5 text-[#5b6b82] dark:bg-white/[0.04] dark:text-[#bdc8da]">
+              {dashboard.monthlyRate.source === "setting"
+                ? sText(locale, "rateFromSetting", {
+                    amount: formatMoney(dashboard.monthlyRate.amount),
+                  })
+                : dashboard.monthlyRate.source === "inferred" &&
+                    dashboard.expected
+                  ? sText(locale, "expectedAssumption", {
+                      amount: formatMoney(dashboard.monthlyRate.amount),
+                      sample: dashboard.expected.sampleCount,
+                      total: dashboard.expected.totalPositive,
+                    })
+                  : sText(locale, "rateDefaultAssumption", {
+                      amount: formatMoney(dashboard.monthlyRate.amount),
+                    })}
+            </p>
 
             {dashboard.notPaidThisMonth.length === 0 ? (
               <p className="rounded-xl bg-emerald-50 px-3 py-3 text-sm font-bold text-emerald-900 dark:bg-emerald-400/[0.08] dark:text-emerald-100">
@@ -2795,6 +2842,22 @@ export default function ShamitiWorkspace({
                           month: getMonthLabel(dueMonth, t),
                         })}{" "}
                         {formatMoney(person.totalDue)}
+                      </span>
+                      <span
+                        className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                          person.currentMonthStatus === "part-paid"
+                            ? "bg-amber-100 text-amber-900 dark:bg-amber-400/15 dark:text-amber-100"
+                            : "bg-rose-100 text-rose-900 dark:bg-rose-400/15 dark:text-rose-100"
+                        }`}
+                      >
+                        {person.currentMonthStatus === "part-paid"
+                          ? sText(locale, "partPaidDetail", {
+                              paid: formatMoney(person.currentMonthPaid),
+                              amount: formatMoney(person.currentMonthShortfall),
+                            })
+                          : sText(locale, "notPaidAtAllThisMonth", {
+                              amount: formatMoney(person.currentMonthShortfall),
+                            })}
                       </span>
                     </span>
                     <span className="text-lg font-bold text-rose-700 tabular-nums dark:text-rose-300">

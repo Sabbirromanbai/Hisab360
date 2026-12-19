@@ -22,6 +22,7 @@ import { decideSync, type SyncDecision } from "@/lib/sync/decide"
 import {
   hashSyncContent,
   loadSyncMeta,
+  recordCheckedAt,
   PRE_SYNC_BACKUP_PREFIX,
   recordSyncedAt,
   saveSyncMeta,
@@ -166,7 +167,9 @@ export async function pushModule(
     localUpdatedAt: Date.parse(updatedAt) || Date.now(),
     lastSyncedHash: hashSyncContent(serializedLocal(local)),
   })
-  recordSyncedAt(storage, new Date().toISOString())
+  const now = new Date().toISOString()
+  recordSyncedAt(storage, now)
+  recordCheckedAt(storage, now)
   return true
 }
 
@@ -244,6 +247,15 @@ export async function syncAllModules(
   const results = {} as Record<SyncModule, SyncDecision | "error">
   for (const module of SYNC_MODULES) {
     results[module] = await syncModule(storage, module)
+  }
+  // A completed check with no errors means local == server as of now,
+  // even when every decision was "none" (nothing to push/pull). Refresh
+  // both display times so the UI never shows a stale time after a check.
+  // On any error, leave the times untouched: never claim a fresh sync.
+  if (!Object.values(results).includes("error")) {
+    const now = new Date().toISOString()
+    recordCheckedAt(storage, now)
+    recordSyncedAt(storage, now)
   }
   return results
 }

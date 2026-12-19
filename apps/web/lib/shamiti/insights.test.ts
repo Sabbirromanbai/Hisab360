@@ -9,7 +9,11 @@ import {
   groupSharesByPerson,
   inferExpectedMonthlyInstallment,
   normalizePersonName,
+  readSavedMonthlyRate,
   reconcileBankCash,
+  resolveMonthlyRate,
+  DEFAULT_SHAMITI_MONTHLY_RATE,
+  SHAMITI_MONTHLY_RATE_STORAGE_KEY,
 } from "./insights"
 import { moneyFromTaka } from "./money"
 import { initialShamitiData } from "./source-2026"
@@ -150,32 +154,128 @@ test("payment details and ACC month survive storage round-trip", () => {
   assert.equal(acc.unknownMonth, 0)
 })
 
-test("reconciliation carries the bank balance month to month", () => {
+test("reconciliation follows the workbook net-balance formula", () => {
   const recon = reconcileBankCash(initialShamitiData)
-  assert.equal(recon.openingBank, moneyFromTaka(378_137))
   assert.equal(recon.totalCollection, moneyFromTaka(286_500))
   assert.equal(recon.totalBankDeposits, moneyFromTaka(99_000))
   assert.equal(recon.totalCashDeposits, moneyFromTaka(807_019))
   assert.equal(recon.totalWithdrawals, moneyFromTaka(950_000))
+  // Workbook: collection - withdrawals, then + cash deposits = net.
+  assert.equal(recon.balanceBeforeCash, moneyFromTaka(-663_500))
   assert.equal(
-    recon.totalDifference,
-    recon.totalCollection - recon.totalAccounted
+    recon.balanceBeforeCash,
+    initialShamitiData.sourceReportedBalanceBeforeCash
   )
-  for (let index = 1; index < 12; index += 1) {
-    assert.equal(
-      recon.months[index]?.bankOpening,
-      recon.months[index - 1]?.bankClosing
-    )
-  }
+  assert.equal(recon.netBalance, moneyFromTaka(143_519))
+  assert.equal(recon.netBalance, initialShamitiData.sourceReportedNetBalance)
   assert.equal(
-    recon.closingBank,
-    recon.openingBank + recon.totalBankDeposits - recon.totalWithdrawals
+    recon.netBalance,
+    recon.totalCollection + recon.totalCashDeposits - recon.totalWithdrawals
   )
-  assert.equal(
-    recon.cashInHand,
+  // Bank-table deposits are separate and never added into the net.
+  assert.notEqual(
+    recon.netBalance,
     recon.totalCollection +
-      recon.totalCashDeposits -
+      recon.totalCashDeposits +
       recon.totalBankDeposits -
       recon.totalWithdrawals
   )
+  // Month to month: previous balance + change = running net.
+  for (let index = 0; index < 12; index += 1) {
+    const month = recon.months[index]
+    assert.ok(month)
+    assert.equal(
+      month.netChange,
+      month.collection + month.cashDeposit - month.withdrawal
+    )
+    assert.equal(
+      month.runningNetBalance,
+      month.previousNetBalance + month.netChange
+    )
+    if (index > 0) {
+      assert.equal(
+        month.previousNetBalance,
+        recon.months[index - 1]?.runningNetBalance
+      )
+    }
+  }
+  assert.equal(recon.months[11]?.runningNetBalance, recon.netBalance)
+})
+
+test("bank ledger reconciles from its opening (previous) balance", () => {
+  const { bankLedger } = reconcileBankCash(initialShamitiData)
+  assert.equal(bankLedger.opening, moneyFromTaka(378_137))
+  assert.equal(bankLedger.hasOpening, true)
+  assert.equal(bankLedger.totalWithdrawals, moneyFromTaka(400_000))
+  assert.equal(bankLedger.totalDeposits, moneyFromTaka(225_000))
+  assert.equal(bankLedger.closing, moneyFromTaka(203_137))
+  assert.equal(bankLedger.closing, bankLedger.reportedClosing)
+})
+
+test("current month distinguishes part-paid from not paid at all", () => {
+  const record = initialShamitiData.records[0]
+  assert.ok(record)
+  const partPaidData = {
+    ...initialShamitiData,
+    records: initialShamitiData.records.map((item, index) =>
+      index === 0
+        ? {
+            ...item,
+            installments: item.installments.map((value, month) =>
+              month === 11 ? moneyFromTaka(500) : value
+            ),
+          }
+        : item
+    ),
+  }
+  const dashboard = buildDueDashboard(partPaidData, 11)
+  const person = dashboard.notPaidThisMonth.find((item) =>
+    item.shares.some((share) => share.record.id === record.id)
+  )
+  assert.ok(person)
+  assert.equal(person.currentMonthStatus, "part-paid")
+  assert.equal(person.currentMonthPaid, moneyFromTaka(500))
+  assert.equal(
+    person.currentMonthShortfall,
+    person.currentMonthExpected - moneyFromTaka(500)
+  )
+  // Everyone else paid nothing in December in the source data.
+  const unpaid = dashboard.notPaidThisMonth.filter(
+    (item) => item.currentMonthStatus === "unpaid"
+  )
+  assert.ok(unpaid.length > 0)
+  assert.ok(unpaid.every((item) => item.currentMonthPaid === 0))
+})
+
+test("monthly rate: saved setting wins over inferred and default", () => {
+  const storage = {
+    getItem: (key: string) =>
+      key === SHAMITI_MONTHLY_RATE_STORAGE_KEY ? "2000" : null,
+  }
+  assert.equal(readSavedMonthlyRate(storage), moneyFromTaka(2_000))
+  assert.equal(readSavedMonthlyRate({ getItem: () => null }), null)
+  assert.equal(readSavedMonthlyRate({ getItem: () => "abc" }), null)
+  assert.equal(readSavedMonthlyRate({ getItem: () => "-5" }), null)
+  assert.equal(readSavedMonthlyRate(null), null)
+
+  const inferred = inferExpectedMonthlyInstallment(initialShamitiData.records)
+  assert.deepEqual(resolveMonthlyRate(moneyFromTaka(2_000), inferred), {
+    amount: moneyFromTaka(2_000),
+    source: "setting",
+  })
+  assert.equal(resolveMonthlyRate(null, inferred).source, "inferred")
+  assert.deepEqual(resolveMonthlyRate(null, null), {
+    amount: DEFAULT_SHAMITI_MONTHLY_RATE,
+    source: "default",
+  })
+  assert.equal(DEFAULT_SHAMITI_MONTHLY_RATE, moneyFromTaka(1_500))
+
+  // A saved rate actually drives the due figures.
+  const dashboard = buildDueDashboard(
+    initialShamitiData,
+    11,
+    moneyFromTaka(2_000)
+  )
+  assert.equal(dashboard.monthlyRate.source, "setting")
+  assert.equal(dashboard.totalCurrentMonthShortfall, moneyFromTaka(2_000 * 20))
 })

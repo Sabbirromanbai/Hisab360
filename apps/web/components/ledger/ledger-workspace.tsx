@@ -35,6 +35,7 @@ import {
   countLedgerDataQualityIssues,
   formatLedgerMoney,
   formatSignedLedgerMoney,
+  isMissingLedgerDate,
   isValidLedgerDate,
   ledgerNetState,
   summarizeLedger,
@@ -124,6 +125,17 @@ function formatDate(date: string, locale: "en" | "bn", missingLabel: string) {
     month: "short",
     year: "numeric",
   }).format(value)
+}
+
+/** Flag on entries whose date is missing or an import placeholder (1 Jan). */
+function FixDateBadge() {
+  const { t } = useLanguage()
+  return (
+    <span className="ml-1.5 inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 align-middle text-[11px] font-bold whitespace-nowrap text-amber-800 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-200">
+      <AlertTriangle aria-hidden="true" className="size-3" />
+      {t("ledger.fixDate")}
+    </span>
+  )
 }
 
 function Brand() {
@@ -267,6 +279,14 @@ export default function LedgerWorkspace() {
     if (amount === null) {
       setSaveError(t("ledger.invalidAmount"))
       toast.warning(t("toast.validation"), { description: t("ledger.invalidAmount") })
+      return
+    }
+    // The date must be a real calendar date the owner picked. A 1 January
+    // import placeholder may still be saved unchanged (never auto-changed
+    // or guessed) — it just stays flagged until the owner fixes it.
+    if (!isValidLedgerDate(draft.date)) {
+      setSaveError(t("ledger.invalidDate"))
+      toast.warning(t("toast.validation"), { description: t("ledger.invalidDate") })
       return
     }
 
@@ -623,7 +643,7 @@ export default function LedgerWorkspace() {
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <p className="truncate text-sm font-semibold text-[#203049] dark:text-[#edf3ff]">{entry.description}</p>
-                          <p className="mt-1 text-[11px] text-[#718098] dark:text-[#a7b3c8]">{entry.category.trim() || t("ledger.missingCategory")} · {formatDate(entry.date, locale, t("ledger.missingDate"))}</p>
+                          <p className="mt-1 text-[11px] text-[#718098] dark:text-[#a7b3c8]">{entry.category.trim() || t("ledger.missingCategory")} · {formatDate(entry.date, locale, t("ledger.missingDate"))}{isMissingLedgerDate(entry.date) ? <FixDateBadge /> : null}</p>
                         </div>
                         <p className={`shrink-0 text-sm font-bold ${entry.direction === "in" ? "text-emerald-700 dark:text-emerald-300" : "text-rose-700 dark:text-rose-300"}`}>
                           {entry.direction === "in" ? "+" : "−"}{formatLedgerMoney(entry.amount, locale)}
@@ -657,7 +677,7 @@ export default function LedgerWorkspace() {
                     <tbody>
                       {visibleEntries.map((entry) => (
                         <tr key={entry.id} className="border-b border-[#edf1f6] text-sm dark:border-[#293850]/70">
-                          <td className="px-3 py-3 text-xs text-[#718098] dark:text-[#a7b3c8]">{formatDate(entry.date, locale, t("ledger.missingDate"))}</td>
+                          <td className="px-3 py-3 text-xs whitespace-nowrap text-[#718098] dark:text-[#a7b3c8]">{formatDate(entry.date, locale, t("ledger.missingDate"))}{isMissingLedgerDate(entry.date) ? <FixDateBadge /> : null}</td>
                           <td className="max-w-[220px] px-3 py-3 font-semibold text-[#203049] dark:text-[#edf3ff]">
                             <p className="truncate">{entry.description}</p>
                           </td>
@@ -770,10 +790,18 @@ export default function LedgerWorkspace() {
                   </div>
                 ) : null}
               </div>
-              <label className="block">
-                <span className="mb-1.5 block text-sm font-semibold text-[#51627a] dark:text-[#c4d0e2]">{t("common.date")}</span>
-                <input type="date" value={draft.date} onChange={(event) => setDraft({ ...draft, date: event.target.value })} className={colors.input} required />
-              </label>
+              <div>
+                {draft.id && isMissingLedgerDate(draft.date) ? (
+                  <p role="alert" className="mb-2 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm font-semibold text-amber-900 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-100">
+                    <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                    <span>{t("ledger.fixDate")} — {t("ledger.fixDateHint")}</span>
+                  </p>
+                ) : null}
+                <label className="block">
+                  <span className="mb-1.5 block text-sm font-semibold text-[#51627a] dark:text-[#c4d0e2]">{t("common.date")}</span>
+                  <input type="date" value={draft.date} onChange={(event) => setDraft({ ...draft, date: event.target.value })} className={`${colors.input} ${draft.id && isMissingLedgerDate(draft.date) ? "border-amber-400 dark:border-amber-300/60" : ""}`} required />
+                </label>
+              </div>
               <label className="block">
                 <span className="mb-1.5 block text-sm font-semibold text-[#51627a] dark:text-[#c4d0e2]">{t("ledger.notes")}</span>
                 <textarea value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} className={`${colors.input} h-20 resize-none py-3`} />

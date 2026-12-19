@@ -53,6 +53,23 @@ export function isValidLedgerDate(date: string): boolean {
   return !Number.isNaN(value.getTime()) && value.toISOString().slice(0, 10) === date
 }
 
+/**
+ * Imported records whose real date was unknown were given a start-of-year
+ * placeholder (1 January, e.g. "2026-01-01"). No code in this repo writes
+ * that value — it arrived with the imported data — so any 1 January date
+ * is treated as a placeholder, not a real date. The stored value itself
+ * is never changed automatically; only the owner can set the real date.
+ */
+export function isPlaceholderLedgerDate(date: string): boolean {
+  const clean = date?.trim() ?? ""
+  return isValidLedgerDate(clean) && /^\d{4}-01-01$/.test(clean)
+}
+
+/** A date the owner still needs to fix: empty/invalid, or an import placeholder. */
+export function isMissingLedgerDate(date: string): boolean {
+  return !isValidLedgerDate(date?.trim() ?? "") || isPlaceholderLedgerDate(date)
+}
+
 export type LedgerDataQuality = {
   missingDate: number
   missingCategory: number
@@ -71,7 +88,7 @@ export function countLedgerDataQualityIssues(
   let missingCategory = 0
   let affectedEntries = 0
   for (const entry of entries) {
-    const badDate = !isValidLedgerDate(entry.date?.trim() ?? "")
+    const badDate = isMissingLedgerDate(entry.date ?? "")
     const badCategory = !(entry.category ?? "").trim()
     if (badDate) missingDate += 1
     if (badCategory) missingCategory += 1

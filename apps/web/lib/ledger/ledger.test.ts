@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { summarizeLedger, formatLedgerMoney, formatSignedLedgerMoney, ledgerNetState, countLedgerDataQualityIssues } from "@/lib/ledger/calculations"
+import { summarizeLedger, formatLedgerMoney, formatSignedLedgerMoney, ledgerNetState, countLedgerDataQualityIssues, isMissingLedgerDate, isPlaceholderLedgerDate } from "@/lib/ledger/calculations"
 import { LEDGER_STORAGE_KEY, createEmptyLedgerData, parseLedgerData, saveLedgerData } from "@/lib/ledger/storage"
 import type { LedgerEntry } from "@/lib/ledger/types"
 
@@ -105,4 +105,29 @@ test("data-quality count flags missing date/category without inventing values", 
   // An entry with a missing (empty) date still loads, unchanged.
   const parsed = parseLedgerData(JSON.stringify({ version: 1, entries: [entry({ date: "" })] }))
   assert.equal(parsed.entries[0]?.date, "")
+})
+
+test("start-of-year import placeholder dates count as missing date", () => {
+  assert.equal(isPlaceholderLedgerDate("2026-01-01"), true)
+  assert.equal(isPlaceholderLedgerDate("2025-01-01"), true)
+  assert.equal(isPlaceholderLedgerDate("2026-01-02"), false)
+  assert.equal(isPlaceholderLedgerDate(""), false)
+  assert.equal(isMissingLedgerDate("2026-01-01"), true)
+  assert.equal(isMissingLedgerDate("2026-12-01"), false)
+
+  const entries = [
+    entry(),
+    entry({ id: "p1", date: "2026-01-01" }),
+    entry({ id: "p2", date: "2025-01-01", category: "" }),
+    entry({ id: "real", date: "2026-01-02" }),
+  ]
+  assert.deepEqual(countLedgerDataQualityIssues(entries), {
+    missingDate: 2,
+    missingCategory: 1,
+    affectedEntries: 2,
+  })
+  // Counting never rewrites the stored placeholder date.
+  assert.equal(entries[1]?.date, "2026-01-01")
+  const parsed = parseLedgerData(JSON.stringify({ version: 1, entries: [entry({ date: "2026-01-01" })] }))
+  assert.equal(parsed.entries[0]?.date, "2026-01-01")
 })

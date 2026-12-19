@@ -23,6 +23,7 @@ export const SYNC_MODULES: readonly SyncModule[] = [
 ]
 
 export const LAST_SYNCED_AT_KEY = "hisab360:sync:last-synced-at"
+export const LAST_CHECKED_AT_KEY = "hisab360:sync:last-checked-at"
 export const PRE_SYNC_BACKUP_PREFIX = "hisab360:sync:pre-sync-backup:"
 
 type MetaStorage = Pick<Storage, "getItem" | "setItem">
@@ -99,6 +100,22 @@ export function loadLastSyncedAt(storage: MetaStorage): string | null {
 export function recordSyncedAt(storage: MetaStorage, isoTimestamp: string) {
   try {
     storage.setItem(LAST_SYNCED_AT_KEY, isoTimestamp)
+  } catch {
+    // Best-effort display value only.
+  }
+}
+
+export function loadLastCheckedAt(storage: MetaStorage): string | null {
+  try {
+    return storage.getItem(LAST_CHECKED_AT_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function recordCheckedAt(storage: MetaStorage, isoTimestamp: string) {
+  try {
+    storage.setItem(LAST_CHECKED_AT_KEY, isoTimestamp)
   } catch {
     // Best-effort display value only.
   }

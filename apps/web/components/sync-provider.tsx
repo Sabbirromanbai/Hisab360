@@ -18,6 +18,7 @@ import {
 } from "@/lib/sync/engine"
 import { useLanguage } from "@/components/language-provider"
 import {
+  loadLastCheckedAt,
   loadLastSyncedAt,
   SYNC_MODULES,
   type SyncModule,
@@ -35,6 +36,8 @@ export type SyncContextValue = {
   ready: boolean
   userEmail: string | null
   lastSyncedAt: string | null
+  /** Last successful sync check, even when nothing changed. */
+  lastCheckedAt: string | null
   syncing: boolean
   /** One clear status used everywhere; never claim synced on failure. */
   status: SyncStatus
@@ -47,6 +50,7 @@ const SyncContext = createContext<SyncContextValue>({
   ready: false,
   userEmail: null,
   lastSyncedAt: null,
+  lastCheckedAt: null,
   syncing: false,
   status: "checking",
   syncNow: async () => false,
@@ -59,11 +63,14 @@ export function useSync(): SyncContextValue {
 
 const PUSH_DEBOUNCE_MS = 1200
 const LOCAL_WATCH_INTERVAL_MS = 2000
+/** Don't re-check more often than this on focus/visibility flips. */
+const RECHECK_MIN_INTERVAL_MS = 15_000
 
 export default function SyncProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false)
   const [userEmail, setUserEmail] = useState<string | null>(null)
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null)
+  const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [syncFailed, setSyncFailed] = useState(false)
   const userRef = useRef<{ id: string; email: string } | null>(null)
@@ -71,6 +78,8 @@ export default function SyncProvider({ children }: { children: ReactNode }) {
     new Map(),
   )
   const observedHashesRef = useRef<Map<SyncModule, string | null>>(new Map())
+  const syncInFlightRef = useRef(false)
+  const lastCheckStartedRef = useRef(0)
 
   const snapshotLocalHashes = useCallback(() => {
     for (const module of SYNC_MODULES) {
@@ -82,12 +91,22 @@ export default function SyncProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const runSyncAll = useCallback(async (): Promise<boolean> => {
-    if (!userRef.current) return false
+    if (!userRef.current || syncInFlightRef.current) return false
+    syncInFlightRef.current = true
+    lastCheckStartedRef.current = Date.now()
     setSyncing(true)
     try {
       const results = await syncAllModules(window.localStorage)
+      // Refresh displayed times after every check. On success the engine
+      // stamps last-checked/last-synced even when nothing changed, so
+      // the time is never stale; on error it leaves them untouched.
       setLastSyncedAt(loadLastSyncedAt(window.localStorage))
+      setLastCheckedAt(loadLastCheckedAt(window.localStorage))
       snapshotLocalHashes()
+      if (Object.values(results).includes("error")) {
+        setSyncFailed(true)
+        return false
+      }
       // If any module was pulled, the workspaces may already hold the
       // older local copy in React state. Reload once so every screen
       // shows the server copy; the next sync then decides "none", so
@@ -103,6 +122,7 @@ export default function SyncProvider({ children }: { children: ReactNode }) {
       setSyncFailed(true)
       return false
     } finally {
+      syncInFlightRef.current = false
       setSyncing(false)
     }
   }, [snapshotLocalHashes])
@@ -124,6 +144,7 @@ export default function SyncProvider({ children }: { children: ReactNode }) {
       userRef.current = user
       setUserEmail(user?.email ?? null)
       setLastSyncedAt(loadLastSyncedAt(window.localStorage))
+      setLastCheckedAt(loadLastCheckedAt(window.localStorage))
       snapshotLocalHashes()
       setReady(true)
       if (user) {
@@ -156,6 +177,7 @@ export default function SyncProvider({ children }: { children: ReactNode }) {
                 readLocalHash(window.localStorage, module),
               )
               setLastSyncedAt(loadLastSyncedAt(window.localStorage))
+              setLastCheckedAt(loadLastCheckedAt(window.localStorage))
             })
             .catch(() => {
               setSyncFailed(true)
@@ -185,6 +207,27 @@ export default function SyncProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  // Re-check when the app comes back to the foreground (page load is
+  // handled by the initial effect above). Throttled + in-flight guarded
+  // in runSyncAll, so tab flips cannot spam the server.
+  useEffect(() => {
+    function maybeRecheck() {
+      if (document.visibilityState !== "visible") return
+      if (!userRef.current) return
+      if (Date.now() - lastCheckStartedRef.current < RECHECK_MIN_INTERVAL_MS)
+        return
+      void runSyncAll()
+    }
+    document.addEventListener("visibilitychange", maybeRecheck)
+    window.addEventListener("focus", maybeRecheck)
+    window.addEventListener("online", maybeRecheck)
+    return () => {
+      document.removeEventListener("visibilitychange", maybeRecheck)
+      window.removeEventListener("focus", maybeRecheck)
+      window.removeEventListener("online", maybeRecheck)
+    }
+  }, [runSyncAll])
+
   const syncNow = useCallback(async () => runSyncAll(), [runSyncAll])
 
   const status: SyncStatus = !ready
@@ -203,6 +246,7 @@ export default function SyncProvider({ children }: { children: ReactNode }) {
         ready,
         userEmail,
         lastSyncedAt,
+        lastCheckedAt,
         syncing,
         status,
         syncNow,
@@ -220,7 +264,7 @@ export default function SyncProvider({ children }: { children: ReactNode }) {
  */
 export function SyncStatusLine({ className = "" }: { className?: string }) {
   const { t, locale } = useLanguage()
-  const { status, lastSyncedAt } = useSync()
+  const { status, lastSyncedAt, lastCheckedAt } = useSync()
   const label =
     status === "checking"
       ? t("sync.statusChecking")
@@ -239,21 +283,27 @@ export function SyncStatusLine({ className = "" }: { className?: string }) {
         : status === "error"
           ? "bg-rose-500"
           : "bg-slate-400"
+  const formatTime = (iso: string) =>
+    new Date(iso).toLocaleString(locale === "bn" ? "bn-BD" : "en-GB", {
+      timeZone: "Asia/Dhaka",
+    })
+  const lastChecked =
+    status !== "signed-out" && lastCheckedAt
+      ? locale === "bn"
+        ? `শেষ চেক: ${formatTime(lastCheckedAt)}`
+        : `Last checked: ${formatTime(lastCheckedAt)}`
+      : null
   const lastSynced =
-    status !== "signed-out" && lastSyncedAt
-      ? t("sync.lastSynced", {
-          time: new Date(lastSyncedAt).toLocaleString(
-            locale === "bn" ? "bn-BD" : "en-GB",
-            { timeZone: "Asia/Dhaka" },
-          ),
-        })
-      : status === "synced"
+    status !== "signed-out" && lastSyncedAt && lastSyncedAt !== lastCheckedAt
+      ? t("sync.lastSynced", { time: formatTime(lastSyncedAt) })
+      : !lastChecked && status === "synced"
         ? t("sync.neverSynced")
         : null
   return (
     <p role="status" className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold ${className}`}>
       <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${dot}`} />
       <span>{label}</span>
+      {lastChecked ? <span className="font-medium opacity-75">· {lastChecked}</span> : null}
       {lastSynced ? <span className="font-medium opacity-75">· {lastSynced}</span> : null}
     </p>
   )

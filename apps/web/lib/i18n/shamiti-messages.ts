@@ -150,8 +150,28 @@ const shamitiText = {
     en: "Who has not paid this month, and how much each person owes.",
   },
   expectedAssumption: {
-    bn: "ধরে নেওয়া হয়েছে: প্রতি শেয়ারে প্রতি মাসে {amount}। কারণ আগের {sample}টি মাসিক কিস্তির মধ্যে {total}টিই এই টাকা। সেটিংসে আলাদা মাসিক টাকা দেওয়া নেই।",
-    en: "Assumption: {amount} per share per month, because {sample} of {total} past monthly installments are exactly this amount. No monthly amount is configured.",
+    bn: "ধরে নেওয়া হয়েছে: প্রতি শেয়ারে প্রতি মাসে {amount}। কারণ আগের মোট {total}টি মাসিক কিস্তির মধ্যে {sample}টিই এই টাকা। সেটিংসে আলাদা মাসিক টাকা দেওয়া নেই।",
+    en: "Assumption: {amount} per share per month, because {sample} of {total} past monthly installments are exactly this amount. No monthly amount is configured in Settings.",
+  },
+  rateFromSetting: {
+    bn: "মাসিক টাকা সেটিংস থেকে নেওয়া হয়েছে: প্রতি শেয়ারে প্রতি মাসে {amount}। বকেয়া এই টাকা দিয়েই হিসাব করা।",
+    en: "Monthly amount from Settings: {amount} per share per month. Due is calculated with this amount.",
+  },
+  rateDefaultAssumption: {
+    bn: "ধরে নেওয়া হয়েছে: প্রতি শেয়ারে প্রতি মাসে {amount} (সেটিংসে আলাদা মাসিক টাকা দেওয়া নেই)।",
+    en: "Assumption: {amount} per share per month (no monthly amount is configured in Settings).",
+  },
+  partPaidThisMonth: {
+    bn: "আংশিক দিয়েছেন / Part-paid · বাকি {amount}",
+    en: "Part-paid / আংশিক দিয়েছেন · {amount} left",
+  },
+  partPaidDetail: {
+    bn: "আংশিক দিয়েছেন / Part-paid · দিয়েছেন {paid}, বাকি {amount}",
+    en: "Part-paid / আংশিক দিয়েছেন · paid {paid}, {amount} left",
+  },
+  notPaidAtAllThisMonth: {
+    bn: "একদম দেননি / Not paid · বাকি {amount}",
+    en: "Not paid at all / একদম দেননি · {amount} left",
   },
   notPaidCount: { bn: "এই মাসে দেয়নি", en: "Not paid this month" },
   peopleUnit: { bn: "{count} জন", en: "{count} people" },
@@ -167,10 +187,6 @@ const shamitiText = {
   oneShare: { bn: "১টি শেয়ার", en: "1 share" },
   totalPaid: { bn: "মোট দিয়েছে", en: "Total paid" },
   paidThisMonth: { bn: "এই মাসে দিয়েছে ✓", en: "Paid this month ✓" },
-  notPaidThisMonth: {
-    bn: "এই মাসে বাকি {amount}",
-    en: "{amount} missing this month",
-  },
   viewShares: { bn: "শেয়ারগুলো দেখুন", en: "View shares" },
   hideShares: { bn: "শেয়ার লুকান", en: "Hide shares" },
   shareNo: { bn: "শেয়ার {serial}", en: "Share {serial}" },
@@ -230,35 +246,64 @@ const shamitiText = {
     en: "Bank & cash মিল (Reconciliation)",
   },
   reconDetail: {
-    bn: "আদায়ের টাকা কোথায় গেল — ব্যাংকে, হাতে নগদ, নাকি উত্তোলন/খরচে।",
-    en: "Where the collected money went — bank, cash in hand, or withdrawals/expenses.",
+    bn: "লাইন বাই লাইন হিসাব: আদায় + নগদ জমা − চেক উত্তোলন = Net Balance।",
+    en: "Line by line: collection + cash deposits − cheque withdrawals = Net Balance.",
   },
-  openingBank: { bn: "শুরুর ব্যাংক ব্যালেন্স", en: "Opening bank balance" },
-  cashInHand: {
-    bn: "হাতে নগদ (হিসাব অনুযায়ী)",
-    en: "Cash in hand (by the records)",
+  openingBank: {
+    bn: "আগের ব্যালেন্স / Opening balance (ব্যাংক)",
+    en: "Opening balance / আগের ব্যালেন্স (bank)",
   },
-  bankNow: {
-    bn: "ব্যাংকে এখন (হিসাব অনুযায়ী)",
-    en: "Bank balance now (by the records)",
+  bankLedgerClosing: {
+    bn: "ব্যাংক লেজারের শেষ ব্যালেন্স",
+    en: "Bank ledger closing balance",
   },
-  collection: { bn: "মোট আদায়", en: "Total collection" },
+  netBalanceExplained: {
+    bn: "Net Balance (আদায় + নগদ জমা − উত্তোলন)",
+    en: "Net Balance (collection + cash − withdrawals)",
+  },
+  collection: {
+    bn: "মোট আদায় (কিস্তি + জরিমানা)",
+    en: "Total collection (installments + fines)",
+  },
+  collectionLine: {
+    bn: "মোট আদায় (কিস্তি + জরিমানা)",
+    en: "Total collection (installments + fines)",
+  },
+  cashDepositLine: {
+    bn: "নগদ জমা (আদায়ের বাইরে আলাদা আসা টাকা)",
+    en: "Cash deposits (separate money in, outside collection)",
+  },
+  withdrawalLine: { bn: "চেক উত্তোলন", en: "Cheque withdrawals" },
+  netBalanceLine: { bn: "Net Balance (শেষ হিসাব)", en: "Net Balance (final)" },
   equation: {
-    bn: "আদায় = ব্যাংকে জমা + নগদ জমা + চেক উত্তোলন/খরচ",
-    en: "Collection = bank deposits + cash deposits + cheque withdrawals/expenses",
+    bn: "Net Balance কীভাবে হলো — লাইন বাই লাইন",
+    en: "How the Net Balance is made — line by line",
   },
-  difference: { bn: "পার্থক্য (মিলছে না)", en: "Difference (does not match)" },
-  differenceOk: { bn: "হিসাব মিলেছে ✓", en: "Records match ✓" },
-  differenceNote: {
-    bn: "পার্থক্য থাকা মানে: আগের বছরের টাকা, ব্যক্তিগত জমা, বা লেখা হয়নি এমন খরচ মিশে থাকতে পারে। ব্যাংক স্টেটমেন্টের সাথে মিলিয়ে দেখুন।",
-    en: "A difference can mean previous-year money, personal deposits, or unrecorded expenses are mixed in. Check against the bank statement.",
+  balanceBeforeCashNote: {
+    bn: "শুধু আদায় − উত্তোলন = {amount}। উত্তোলন এই সময়ের আদায়ের চেয়ে বেশি, তাই বাকিটা নগদ জমা / আগের টাকা থেকে মিলেছে। এটা ভুল না — আগের ব্যালেন্সের টাকাও এই হিসাবে আছে।",
+    en: "Collection − withdrawals alone = {amount}. Withdrawals are bigger than this period's collection, so the rest is covered by cash deposits / earlier money. This is not an error — previous balance money is part of this account.",
   },
-  bankNegativeNote: {
-    bn: "⚠️ হিসাব অনুযায়ী ব্যাংক ব্যালেন্স ঋণাত্মক — মানে উত্তোলন শুরুর ব্যালেন্স + জমার চেয়ে বেশি লেখা আছে। কিছু উত্তোলন হয়তো নগদ থেকে হয়েছে।",
-    en: "⚠️ The bank balance is negative by the records — withdrawals exceed opening balance + deposits. Some withdrawals may have come from cash.",
+  bankDepositSeparateNote: {
+    bn: "ব্যাংকে জমা {amount} আলাদা টেবিলে লেখা আছে। Net Balance-এ এটা আবার যোগ করা হয়নি — যোগ করলে একই টাকা দুইবার গোনা হবে।",
+    en: "Bank deposits of {amount} are written in a separate table. They are not added again into the Net Balance — that would count the same money twice.",
   },
-  monthOpening: { bn: "মাসের শুরুতে ব্যাংক", en: "Bank at month start" },
-  monthClosing: { bn: "মাসের শেষে ব্যাংক", en: "Bank at month end" },
+  bankLedgerTitle: {
+    bn: "ব্যাংক লেজার (আলাদা হিসাব)",
+    en: "Bank ledger (separate account)",
+  },
+  bankLedgerEquation: {
+    bn: "আগের ব্যালেন্স {opening} − লেজারের উত্তোলন {withdrawals} + লেজারের জমা {deposits} = {closing}",
+    en: "Opening balance {opening} − ledger withdrawals {withdrawals} + ledger deposits {deposits} = {closing}",
+  },
+  monthPreviousBalance: { bn: "আগের ব্যালেন্স", en: "Previous balance" },
+  monthRunningNet: {
+    bn: "মাস শেষে Net Balance",
+    en: "Net Balance at month end",
+  },
+  bankDepositShort: {
+    bn: "ব্যাংকে জমা (আলাদা লেখা)",
+    en: "Bank deposit (written separately)",
+  },
   adminSection: {
     bn: "Admin / পুরনো Excel-এর তথ্য",
     en: "Admin / old Excel details",

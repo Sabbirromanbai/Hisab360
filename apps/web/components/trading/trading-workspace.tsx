@@ -434,18 +434,23 @@ export default function TradingWorkspace() {
     "এই তারিখ ভবিষ্যতের। আজ বা আগের তারিখ দিন — তাহলেই সেভ হবে।",
     "This date is in the future. Pick today or an earlier date to save.",
   )
-  const syncStatusText = !sync.userEmail
-    ? t("sync.notSignedIn")
-    : sync.syncing
-      ? t("sync.syncing")
-      : sync.lastSyncedAt
-        ? `${t("sync.description")} ${t("sync.lastSynced", {
-            time: new Date(sync.lastSyncedAt).toLocaleString(
-              locale === "bn" ? "bn-BD" : "en-BD",
-              { dateStyle: "medium", timeStyle: "short" },
-            ),
-          })}`
-        : `${t("sync.description")} ${t("sync.neverSynced")}`
+  // Until the initial session check finishes (sync.ready), userEmail is
+  // still null even for a signed-in owner — show "checking", never flash
+  // "Not signed in" at someone who is actually signed in.
+  const syncStatusText = !sync.ready
+    ? t("sync.statusChecking")
+    : !sync.userEmail
+      ? t("sync.notSignedIn")
+      : sync.syncing
+        ? t("sync.syncing")
+        : sync.lastSyncedAt
+          ? `${t("sync.description")} ${t("sync.lastSynced", {
+              time: new Date(sync.lastSyncedAt).toLocaleString(
+                locale === "bn" ? "bn-BD" : "en-BD",
+                { dateStyle: "medium", timeStyle: "short" },
+              ),
+            })}`
+          : `${t("sync.description")} ${t("sync.neverSynced")}`
   const [data, setData] = useState<TradingData>(createEmptyTradingData)
   const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState<TradingErrorCode | null>(null)
