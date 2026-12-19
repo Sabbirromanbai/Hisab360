@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { answerQuestion, parseAmountTaka, type AiData } from "./answer"
+import { extractNameQuery, nameMatchScore, searchPeople } from "./person"
 import { executeAction, parseAction } from "./actions"
 import { initialShamitiData } from "@/lib/shamiti/source-2026"
 import { isValidShamitiData } from "@/lib/shamiti/storage"
@@ -142,6 +143,36 @@ test("person search: Bangla name, partial, spelling variation", () => {
   // Unknown person: suggest close names instead of silence.
   const missing = answerQuestion("জরিনার হিসাব দাও", data) ?? ""
   assert.match(missing, /পেলাম না|কয়েকজন/)
+})
+
+test("person match: short names, vowel variants, y/w/q spellings", () => {
+  // ছোট নামে শুরুর vowel বদল: অমর=amar vs OMAR, এনাম vs INAM —
+  // আগে first-letter guard-এ score 0 হয়ে "register-এ নাই" বলত।
+  assert.ok(nameMatchScore("অমর", "OMAR") >= 54)
+  assert.ok(nameMatchScore("এনাম", "INAM") >= 54)
+  assert.ok(nameMatchScore("অনিক", "ONIK") >= 54)
+  assert.ok(nameMatchScore("ইমরান", "EMRAN") >= 54)
+  // য়/y, ব-ফলা/w, ক/q, সৈ/ai, চৌ/ou-ow
+  assert.ok(nameMatchScore("মিয়া", "MIA") >= 80)
+  assert.ok(nameMatchScore("ইউসুফ", "YUSUF") >= 80)
+  assert.ok(nameMatchScore("ইয়াসিন", "YASIN") >= 54)
+  assert.ok(nameMatchScore("বিশ্বাস", "BISWAS") >= 80)
+  assert.ok(nameMatchScore("স্বপন", "SWAPAN") >= 80)
+  assert.ok(nameMatchScore("তারিক", "TARIQ") >= 80)
+  assert.ok(nameMatchScore("সৈকত", "SAIKAT") >= 54)
+  assert.ok(nameMatchScore("চৌধুরী", "CHOWDHURY") >= 54)
+  // মোহাম্মদ = MD, হোসেন = HOSSAIN (collapsed-form variants)
+  assert.ok(nameMatchScore("মোহাম্মদ রহিম", "MD RAHIM") >= 80)
+  assert.ok(nameMatchScore("হোসেন", "HOSSAIN") >= 54)
+  // নামের শেষে র থাকলে possessive কাটায় ভাঙবে না
+  const sagor = searchPeople(extractNameQuery("সাগর হিসাব দাও"), [
+    { name: "SAGOR", source: "সমিতি" },
+    { name: "RANA", source: "সমিতি" },
+  ])
+  assert.equal(sagor[0]?.name, "SAGOR")
+  assert.ok((sagor[0]?.score ?? 0) >= 80)
+  // অন্য মানুষ ভুল করে মিলবে না
+  assert.equal(nameMatchScore("জরিনা", "RANA"), 0)
 })
 
 test("person report joins Shamiti + Ledger + Trading", () => {

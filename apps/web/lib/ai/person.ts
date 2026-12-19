@@ -25,8 +25,46 @@ const BN_TO_LATIN: Record<string, string> = {
   "৫": "5", "৬": "6", "৭": "7", "৮": "8", "৯": "9",
 }
 
+const BN_CONSONANTS = new Set([
+  "ক", "খ", "গ", "ঘ", "ঙ", "চ", "ছ", "জ", "ঝ", "ঞ", "ট", "ঠ", "ড", "ঢ",
+  "ণ", "ত", "থ", "দ", "ধ", "ন", "প", "ফ", "ব", "ভ", "ম", "য", "র", "ল",
+  "শ", "ষ", "স", "হ", "\uE000", "\uE001", "\uE002",
+])
+const BN_VOWEL_SIGNS = new Set([
+  "া", "ি", "ী", "ু", "ূ", "ৃ", "ে", "ৈ", "ো", "ৌ",
+])
+
 export function banglaToLatin(text: string): string {
-  return [...text].map((char) => BN_TO_LATIN[char] ?? char).join("")
+  // য়/ড়/ঢ় are two codepoints (য+়) — placeholder দিয়ে এক অক্ষর বানাও,
+  // নাহলে য় ভেঙে "j" হয়ে যেত (মিয়া -> mij a)।
+  const chars = [
+    ...text
+      .replace(/য়/g, "\uE000")
+      .replace(/ড়/g, "\uE001")
+      .replace(/ঢ়/g, "\uE002"),
+  ]
+  let out = ""
+  for (let i = 0; i < chars.length; i += 1) {
+    const char = chars[i]!
+    if (BN_CONSONANTS.has(char)) {
+      out +=
+        char === "\uE000" ? "y" : char === "\uE001" ? "r" : char === "\uE002" ? "rh" : BN_TO_LATIN[char]
+      const next = chars[i + 1]
+      if (next === "্") {
+        i += 1 // virama: no vowel, next consonant joins
+      } else if (next !== undefined && BN_VOWEL_SIGNS.has(next)) {
+        out += BN_TO_LATIN[next]
+        i += 1
+      } else if (next !== undefined && /[ঀ-৿]/.test(next)) {
+        // Inherent অ: রহিম = rahim (র-তে "a"), স্বপন = sbapan।
+        // Word-final consonant-এ vowel নাই (রহিম-এর ম = m)।
+        out += "a"
+      }
+    } else {
+      out += BN_TO_LATIN[char] ?? char
+    }
+  }
+  return out
 }
 
 /** Phonetic fold: bappa/বাপ্পা -> bapa, rahman/রহমান -> rahaman-ish key. */
@@ -48,16 +86,32 @@ export function foldName(text: string): string {
     .replace(/dh/g, "d")
     .replace(/v/g, "b")
     .replace(/z/g, "j")
+    .replace(/q/g, "k")
+    .replace(/x/g, "ks")
+    // য়/ইয় = y, stored English Y: মিয়া=miya=MIA, ইউসুফ=iusuf=YUSUF,
+    // ইয়াসিন=iyasin vs YASIN (এক অক্ষর বেশি, edit distance ধরে)।
+    .replace(/y/g, "i")
+    // ব-ফলা = w in stored English: বিশ্বাস=bisbas=BISWAS, স্বপন=sbapan=SWAPAN
+    .replace(/w/g, "b")
+    // ং/ঙ = ng, stored often just n
+    .replace(/ng/g, "n")
+    // Diphthongs: সৈ=oi vs stored ai (সৈকত/ Saikat), চৌ=ou vs ow/au
+    .replace(/oi/g, "ai")
+    .replace(/ou/g, "o")
     .replace(/aa+/g, "a")
     .replace(/ee+/g, "i")
     .replace(/oo+/g, "u")
     .replace(/(.)\1+/g, "$1")
-  // Common name variants.
+  // Common name variants. NOTE: double letters already collapsed
+  // above, so patterns use collapsed forms (mohammad -> mohamad,
+  // hossain -> hosain) — আগের pattern কখনোই match করত না।
   folded = folded
-    .replace(/\bmd\b|\bmohammad\b|\bmuhammad\b|\bmohammed\b|\bmuhammed\b/g, "md")
-    .replace(/\bhossain\b|\bhossen\b|\bhusain\b|\bhussain\b/g, "hossain")
+    .replace(/\bmd\b|\bmohamad\b|\bmuhamad\b|\bmohamed\b|\bmuhamed\b|\bmohamod\b/g, "md")
+    .replace(/\bhosain\b|\bhosen\b|\bhusain\b|\bhusain\b/g, "hosain")
     .replace(/\bahmed\b|\bahmad\b/g, "ahmed")
     .replace(/\brahman\b/g, "rahaman")
+    .replace(/\babdulah\b|\babdula\b/g, "abdulah")
+    .replace(/\bmia\b/g, "mia")
   return folded
 }
 
@@ -94,19 +148,29 @@ export function nameMatchScore(query: string, candidate: string): number {
   }
   // Spelling variation: small edit distance on the whole name or a token.
   // প্রথম অক্ষর মিলতে হবে, নাহলে অন্য মানুষ ভুল করে মিলে যায়
-  // (জরিনা -> RANA জাতীয় false match আটকাতে)।
+  // (জরিনা -> RANA জাতীয় false match আটকাতে)। তবে শুরুর vowel
+  // বদলাতে পারে: অ/ও (অমর=amar vs OMAR), এ/ই (এনাম vs INAM),
+  // ই/এ — Bangla-তে এই vowel গুলো একই শোনায়, stored English-এ
+  // অন্য অক্ষর থাকে। ছোট নামে (৩ অক্ষর) ১ অক্ষর ভুলও চলবে;
+  // কাছাকাছি আরেকজন থাকলে answer.ts জিজ্ঞেস করে কোনজন।
+  const firstOk = (a: string, b: string) =>
+    a[0] === b[0] || ("aeiou".includes(a[0]!) && "aeiou".includes(b[0]!))
   const distance = editDistance(q.replace(/ /g, ""), c.replace(/ /g, ""))
-  const longest = Math.max(q.length, c.length)
-  if (distance <= 2 && longest >= 4 && q[0] === c[0]) return 70 - distance * 8
+  const longest = Math.max(q.replace(/ /g, "").length, c.replace(/ /g, "").length)
+  if (firstOk(q, c)) {
+    if (distance <= 1 && longest >= 3) return 64
+    if (distance <= 2 && longest >= 4) return 70 - distance * 8
+    if (distance <= 3 && longest >= 9) return 52
+  }
   const tokenDistance = Math.min(
     ...qTokens.flatMap((token) =>
       cTokens
-        .filter((ct) => ct[0] === token[0])
+        .filter((ct) => firstOk(token, ct))
         .map((ct) => editDistance(token, ct)),
     ),
     Number.POSITIVE_INFINITY,
   )
-  if (tokenDistance <= 1 && qTokens.some((token) => token.length >= 4)) return 62
+  if (tokenDistance <= 1 && qTokens.some((token) => token.length >= 3)) return 62
   return 0
 }
 
@@ -119,6 +183,9 @@ const QUESTION_WORDS = new Set([
   "please", "hisab", "dao", "koto", "kar", "আমাকে", "একটু", "সব", "পুরো", "details", "detail",
   "হিসাবটা", "তথ্যটা", "দেখান", "বলুন", "জানতে", "চাই", "চাইছি", "আমার",
   "কেমন", "আছেন", "আছো", "দেন", "করুন", "করেন", "দেখি", "আসলে",
+  "কাকে", "কারা", "কাদের", "কোন", "কোনটা", "সবাই", "প্রত্যেকে",
+  "bank", "ব্যাংক", "cash", "নগদ", "stock", "মজুদ", "summary", "সারাংশ",
+  "আদায়", "আদায়", "collection", "বিক্রি", "কেনা", "খরচ", "পাওনা", "দেনা",
 ])
 
 /**
@@ -129,7 +196,7 @@ export function extractNameQuery(question: string): string {
   const tokens = question
     .replace(/[?।!,]/g, " ")
     .split(/\s+/)
-    .map((token) => token.trim())
+    .map((token) => token.trim().replace(/-(এ|তে|র|টা|এর)$/u, ""))
     .filter(Boolean)
     .filter((token) => !QUESTION_WORDS.has(token.toLocaleLowerCase()))
     // Bangla possessive endings: বাপ্পার -> বাপ্পা, রহিমের -> রহিম;
@@ -144,6 +211,8 @@ export function extractNameQuery(question: string): string {
         ),
     )
     .filter((token) => token.length >= 2)
+    // হিসাবের -> হিসাব হওয়ার পর আবার question word বাদ দাও
+    .filter((token) => !QUESTION_WORDS.has(token.toLocaleLowerCase()))
   return tokens.join(" ")
 }
 
@@ -153,9 +222,15 @@ export function searchPeople(
   query: string,
   candidates: PersonCandidate[],
 ): { name: string; source: string; score: number }[] {
+  // extractNameQuery possessive র কেটে দেয় (বাপ্পার -> বাপ্পা), কিন্তু
+  // কারো নামের শেষেই র থাকতে পারে (সাগর, নাসির) — তখন কাটা র ফেরত
+  // দিয়ে আবার try করো, যেটা বেশি score পায় সেটাই নাও।
+  const variants = [query, `${query}র`, `${query}ের`]
   const seen = new Map<string, { name: string; source: string; score: number }>()
   for (const candidate of candidates) {
-    const score = nameMatchScore(query, candidate.name)
+    const score = Math.max(
+      ...variants.map((variant) => nameMatchScore(variant, candidate.name)),
+    )
     if (score === 0) continue
     const key = foldName(candidate.name)
     const existing = seen.get(key)
