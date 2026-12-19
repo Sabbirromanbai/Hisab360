@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import { usePathname } from "next/navigation"
-import { Bot, Send, X } from "lucide-react"
+import { Bot, Mic, Send, Volume2, VolumeX, X } from "lucide-react"
 import {
   AI_EXAMPLE_QUESTIONS,
   AI_FALLBACK_TEXT,
@@ -10,6 +10,15 @@ import {
   type AiData,
 } from "@/lib/ai/answer"
 import { buildAiContext } from "@/lib/ai/context"
+import {
+  AI_VOICE_STORAGE_KEY,
+  VOICE_UNSUPPORTED_TEXT,
+  cleanTextForSpeech,
+  getSpeechRecognitionCtor,
+  pickBanglaVoice,
+  voiceErrorText,
+  type SpeechRecognitionLike,
+} from "@/lib/ai/voice"
 import {
   executeAction,
   parseAction,
@@ -62,17 +71,104 @@ export default function AiAssistant() {
       text: "আসসালামু আলাইকুম! আমি আপনার হিসাব সহকারী 🤖\nজিজ্ঞেস করুন অথবা entry করতে বলুন, যেমন: “রহিম ১৫০০ টাকা দিছে, জমা করো”। Entry save করার আগে আমি দেখিয়ে Confirm নেবো।",
     },
   ])
+  const [listening, setListening] = useState(false)
+  const [voiceOn, setVoiceOn] = useState(true)
   const nextId = useRef(1)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
+  const voiceOnRef = useRef(true)
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
   }, [messages, open])
 
+  useEffect(() => {
+    const saved = window.localStorage.getItem(AI_VOICE_STORAGE_KEY)
+    if (saved !== null) {
+      voiceOnRef.current = saved === "1"
+      setVoiceOn(saved === "1")
+    }
+    return () => {
+      recognitionRef.current?.abort()
+      window.speechSynthesis?.cancel()
+    }
+  }, [])
+
   if (pathname?.startsWith("/login")) return null
 
   function push(message: Omit<Message, "id">) {
     setMessages((current) => [...current, { ...message, id: nextId.current++ }])
+  }
+
+  /** AI উত্তর voice-এ শোনানো (bn-BD), toggle off থাকলে চুপ। */
+  function speak(text: string) {
+    if (!voiceOnRef.current || !("speechSynthesis" in window)) return
+    const clean = cleanTextForSpeech(text)
+    if (!clean) return
+    window.speechSynthesis.cancel()
+    const utterance = new SpeechSynthesisUtterance(clean)
+    utterance.lang = "bn-BD"
+    utterance.rate = 0.95
+    const voice = pickBanglaVoice(window.speechSynthesis.getVoices())
+    if (voice) utterance.voice = voice
+    window.speechSynthesis.speak(utterance)
+  }
+
+  function toggleVoice() {
+    const next = !voiceOn
+    voiceOnRef.current = next
+    setVoiceOn(next)
+    window.localStorage.setItem(AI_VOICE_STORAGE_KEY, next ? "1" : "0")
+    if (!next) window.speechSynthesis?.cancel()
+  }
+
+  /** Mic button: Bangla voice input (bn-BD), শেষ হলে নিজে নিজে পাঠায়। */
+  function toggleListening() {
+    if (listening) {
+      recognitionRef.current?.stop()
+      return
+    }
+    const Ctor = getSpeechRecognitionCtor(
+      window as unknown as Record<string, unknown>,
+    )
+    if (!Ctor) {
+      push({ from: "ai", text: VOICE_UNSUPPORTED_TEXT })
+      speak(VOICE_UNSUPPORTED_TEXT)
+      return
+    }
+    window.speechSynthesis?.cancel()
+    const recognition = new Ctor()
+    recognition.lang = "bn-BD"
+    recognition.interimResults = true
+    recognition.continuous = false
+    recognition.maxAlternatives = 1
+    recognition.onresult = (event) => {
+      let interim = ""
+      let final = ""
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const result = event.results[i]
+        if (!result) continue
+        if (result.isFinal) final += result[0].transcript
+        else interim += result[0].transcript
+      }
+      setInput(final || interim)
+      if (final.trim()) void ask(final)
+    }
+    recognition.onerror = (event) => {
+      const text = voiceErrorText(event.error)
+      if (text) {
+        push({ from: "ai", text })
+        speak(text)
+      }
+    }
+    recognition.onend = () => setListening(false)
+    recognitionRef.current = recognition
+    try {
+      recognition.start()
+      setListening(true)
+    } catch {
+      push({ from: "ai", text: VOICE_UNSUPPORTED_TEXT })
+    }
   }
 
   async function ask(rawText: string) {
@@ -91,10 +187,12 @@ export default function AiAssistant() {
           action: parsed.action,
           actionState: "pending",
         })
+        speak("দেখুন, ঠিক থাকলে Confirm চাপুন, ভুল হলে Cancel করুন।")
         return
       }
       if (parsed.type === "message") {
         push({ from: "ai", text: parsed.text })
+        speak(parsed.text)
         return
       }
       const facts = answerQuestion(text, data)
@@ -116,6 +214,7 @@ export default function AiAssistant() {
         // Offline: the on-device answer still works.
       }
       push({ from: "ai", text: answer })
+      speak(answer)
     } catch {
       push({
         from: "ai",
@@ -151,6 +250,7 @@ export default function AiAssistant() {
         ),
       )
       push({ from: "ai", text: result.doneText })
+      speak(result.doneText)
     } catch (error) {
       push({
         from: "ai",
@@ -192,14 +292,33 @@ export default function AiAssistant() {
                 আপনার আসল data থেকে উত্তর · entry-তে আগে Confirm
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className="rounded-full p-2 hover:bg-white/20"
-              aria-label="বন্ধ করুন"
-            >
-              <X className="size-5" aria-hidden="true" />
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={toggleVoice}
+                className="rounded-full p-2 hover:bg-white/20"
+                aria-label={voiceOn ? "Voice বন্ধ করুন" : "Voice চালু করুন"}
+                title={voiceOn ? "Voice: চালু" : "Voice: বন্ধ"}
+              >
+                {voiceOn ? (
+                  <Volume2 className="size-5" aria-hidden="true" />
+                ) : (
+                  <VolumeX className="size-5" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  recognitionRef.current?.abort()
+                  window.speechSynthesis?.cancel()
+                  setOpen(false)
+                }}
+                className="rounded-full p-2 hover:bg-white/20"
+                aria-label="বন্ধ করুন"
+              >
+                <X className="size-5" aria-hidden="true" />
+              </button>
+            </div>
           </header>
 
           <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto px-3 py-3">
@@ -266,10 +385,28 @@ export default function AiAssistant() {
               void ask(input)
             }}
           >
+            <button
+              type="button"
+              onClick={toggleListening}
+              disabled={busy}
+              className={
+                listening
+                  ? "animate-pulse rounded-xl bg-rose-600 p-3 text-white disabled:opacity-40"
+                  : "rounded-xl bg-emerald-50 p-3 text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100 disabled:opacity-40 dark:bg-emerald-900/30 dark:text-emerald-100"
+              }
+              aria-label={listening ? "শোনা বন্ধ করুন" : "Voice-এ বলুন"}
+              title={listening ? "শুনতেছি… থামাতে চাপুন" : "Voice-এ বলুন"}
+            >
+              <Mic className="size-5" aria-hidden="true" />
+            </button>
             <input
               value={input}
               onChange={(event) => setInput(event.target.value)}
-              placeholder="বাংলায় লিখুন… যেমন: কে টাকা দেয়নি?"
+              placeholder={
+                listening
+                  ? "শুনতেছি… বাংলায় বলুন"
+                  : "বাংলায় লিখুন বা 🎤 চেপে বলুন…"
+              }
               className="min-w-0 flex-1 rounded-xl bg-[#f1f5fb] px-3.5 py-3 text-base outline-none ring-emerald-500 focus:ring-2 dark:bg-[#1a2942]"
               aria-label="AI-কে প্রশ্ন লিখুন"
             />
