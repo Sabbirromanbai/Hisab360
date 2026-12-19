@@ -73,12 +73,16 @@ function sameSourceBankMonth(month: unknown, source: BankMonth): boolean {
 function isValidHistory(
   history: unknown,
   source: ShamitiData,
+  extraMemberIds: ReadonlySet<string> = new Set(),
 ): history is EntryHistory[] {
   if (!Array.isArray(history)) {
     return false
   }
 
-  const memberIds = new Set(source.records.map((record) => record.id))
+  const memberIds = new Set([
+    ...source.records.map((record) => record.id),
+    ...extraMemberIds,
+  ])
   const transactionIds = new Set<string>()
 
   return history.every((entry): entry is EntryHistory => {
@@ -146,6 +150,16 @@ function isValidHistory(
   })
 }
 
+/** Ids of owner-added members (records appended after the workbook rows). */
+function extraMemberIds(records: unknown, source: ShamitiData): Set<string> {
+  const ids = new Set<string>()
+  if (!Array.isArray(records)) return ids
+  for (const record of records.slice(source.records.length)) {
+    if (isObject(record) && typeof record.id === "string") ids.add(record.id)
+  }
+  return ids
+}
+
 function isValidData(value: unknown, source: ShamitiData): value is ShamitiData {
   if (!isObject(value)) {
     return false
@@ -155,7 +169,7 @@ function isValidData(value: unknown, source: ShamitiData): value is ShamitiData 
     value.sourceWorkbook !== source.sourceWorkbook ||
     value.sourceSha256 !== source.sourceSha256 ||
     !Array.isArray(value.records) ||
-    value.records.length !== source.records.length ||
+    value.records.length < source.records.length ||
     !Array.isArray(value.bankMonths) ||
     value.bankMonths.length !== source.bankMonths.length ||
     !Array.isArray(value.cashDeposits) ||
@@ -185,21 +199,18 @@ function isValidData(value: unknown, source: ShamitiData): value is ShamitiData 
     !sameValues(value.bankLedgerTemplateRows, source.bankLedgerTemplateRows) ||
     JSON.stringify(value.bankLedgerRows) !==
       JSON.stringify(source.bankLedgerRows) ||
-    !isValidHistory(value.transactionHistory, source)
+    !isValidHistory(value.transactionHistory, source, extraMemberIds(value.records, source))
   ) {
     return false
   }
 
+  const seenIds = new Set<string>()
   const validRecords = value.records.every((record, index) => {
-    const original = source.records[index]
-    return (
-      isObject(record) &&
-      original !== undefined &&
-      record.id === original.id &&
-      record.sourceRow === original.sourceRow &&
-      record.serial === original.serial &&
-      record.name === original.name &&
-      record.remarks === original.remarks &&
+    if (!isObject(record) || typeof record.id !== "string" || seenIds.has(record.id)) {
+      return false
+    }
+    seenIds.add(record.id)
+    const moneyShape =
       Array.isArray(record.installments) &&
       record.installments.length === 12 &&
       record.installments.every(isMoneyCell) &&
@@ -207,6 +218,28 @@ function isValidData(value: unknown, source: ShamitiData): value is ShamitiData 
       Array.isArray(record.fines) &&
       record.fines.length === 12 &&
       record.fines.every(isMoneyCell)
+    const original = source.records[index]
+    if (original !== undefined) {
+      // Workbook rows keep their identity; only money cells may change.
+      return (
+        record.id === original.id &&
+        record.sourceRow === original.sourceRow &&
+        record.serial === original.serial &&
+        record.name === original.name &&
+        record.remarks === original.remarks &&
+        moneyShape
+      )
+    }
+    // Owner-added member/share appended after the workbook rows.
+    return (
+      typeof record.name === "string" &&
+      record.name.trim() !== "" &&
+      record.name.length <= 120 &&
+      Number.isSafeInteger(record.serial) &&
+      Number.isSafeInteger(record.sourceRow) &&
+      (record.remarks === null ||
+        (typeof record.remarks === "string" && record.remarks.length <= 200)) &&
+      moneyShape
     )
   })
 

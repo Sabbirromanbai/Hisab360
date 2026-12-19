@@ -1,0 +1,287 @@
+"use client"
+
+import { useEffect, useRef, useState } from "react"
+import { usePathname } from "next/navigation"
+import { Bot, Send, X } from "lucide-react"
+import {
+  AI_EXAMPLE_QUESTIONS,
+  answerQuestion,
+  type AiData,
+} from "@/lib/ai/answer"
+import {
+  executeAction,
+  parseAction,
+  type AiAction,
+} from "@/lib/ai/actions"
+import { loadLedgerData, saveLedgerData } from "@/lib/ledger/storage"
+import {
+  readSavedMonthlyRate,
+  SHAMITI_MONTHLY_RATE_STORAGE_KEY,
+} from "@/lib/shamiti/insights"
+import { initialShamitiData } from "@/lib/shamiti/source-2026"
+import { loadShamitiData, saveShamitiData } from "@/lib/shamiti/storage"
+import { loadTradingData, saveTradingData } from "@/lib/trading/storage"
+
+/**
+ * In-app Bangla AI assistant: big button on every page, chat panel,
+ * example chips. Answers come from the owner's own synced data
+ * (lib/ai/answer.ts). Entry commands show a preview card and save
+ * only after Confirm, through the same storage the manual screens
+ * use — the sync provider then pushes to cloud like any manual save.
+ */
+
+type Message = {
+  id: number
+  from: "owner" | "ai"
+  text: string
+  action?: AiAction
+  actionState?: "pending" | "done" | "cancelled"
+}
+
+function loadAiData(): AiData {
+  return {
+    shamiti: loadShamitiData(window.localStorage, initialShamitiData),
+    ledger: loadLedgerData(window.localStorage).entries,
+    trading: loadTradingData(window.localStorage),
+    savedRate: readSavedMonthlyRate(window.localStorage),
+    now: new Date(),
+  }
+}
+
+export default function AiAssistant() {
+  const pathname = usePathname()
+  const [open, setOpen] = useState(false)
+  const [input, setInput] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [messages, setMessages] = useState<Message[]>([
+    {
+      id: 0,
+      from: "ai",
+      text: "আসসালামু আলাইকুম! আমি আপনার হিসাব সহকারী 🤖\nজিজ্ঞেস করুন অথবা entry করতে বলুন, যেমন: “রহিম ১৫০০ টাকা দিছে, জমা করো”। Entry save করার আগে আমি দেখিয়ে Confirm নেবো।",
+    },
+  ])
+  const nextId = useRef(1)
+  const scrollRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
+  }, [messages, open])
+
+  if (pathname?.startsWith("/login")) return null
+
+  function push(message: Omit<Message, "id">) {
+    setMessages((current) => [...current, { ...message, id: nextId.current++ }])
+  }
+
+  async function ask(rawText: string) {
+    const text = rawText.trim()
+    if (!text || busy) return
+    setInput("")
+    push({ from: "owner", text })
+    setBusy(true)
+    try {
+      const data = loadAiData()
+      const parsed = parseAction(text, data)
+      if (parsed.type === "action") {
+        push({
+          from: "ai",
+          text: parsed.action.preview.join("\n"),
+          action: parsed.action,
+          actionState: "pending",
+        })
+        return
+      }
+      if (parsed.type === "message") {
+        push({ from: "ai", text: parsed.text })
+        return
+      }
+      const facts = answerQuestion(text, data)
+      // If a free AI key is configured on the server, /api/ai
+      // rephrases these facts; otherwise it returns them as-is
+      // (rule-based mode). Numbers always come from the app data.
+      let answer = facts
+      try {
+        const response = await fetch("/api/ai", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ question: text, facts }),
+        })
+        if (response.ok) {
+          const json = (await response.json()) as { text?: string }
+          if (json.text?.trim()) answer = json.text
+        }
+      } catch {
+        // Offline: the on-device answer still works.
+      }
+      push({ from: "ai", text: answer })
+    } catch {
+      push({
+        from: "ai",
+        text: "দুঃখিত, data পড়তে সমস্যা হয়েছে। Page-টা reload করে আবার চেষ্টা করুন।",
+      })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function confirmAction(message: Message) {
+    if (!message.action || message.actionState !== "pending") return
+    try {
+      const data = loadAiData()
+      const result = executeAction(
+        message.action,
+        data,
+        loadLedgerData(window.localStorage),
+        () => crypto.randomUUID(),
+      )
+      if (result.shamiti) saveShamitiData(window.localStorage, result.shamiti)
+      if (result.ledger) saveLedgerData(window.localStorage, result.ledger)
+      if (result.trading) saveTradingData(window.localStorage, result.trading)
+      if (result.monthlyRateTaka !== undefined) {
+        window.localStorage.setItem(
+          SHAMITI_MONTHLY_RATE_STORAGE_KEY,
+          String(result.monthlyRateTaka),
+        )
+      }
+      setMessages((current) =>
+        current.map((item) =>
+          item.id === message.id ? { ...item, actionState: "done" } : item,
+        ),
+      )
+      push({ from: "ai", text: result.doneText })
+    } catch (error) {
+      push({
+        from: "ai",
+        text: `দুঃখিত, save হয়নি: ${error instanceof Error ? error.message : "অজানা সমস্যা"}`,
+      })
+    }
+  }
+
+  function cancelAction(message: Message) {
+    setMessages((current) =>
+      current.map((item) =>
+        item.id === message.id ? { ...item, actionState: "cancelled" } : item,
+      ),
+    )
+    push({ from: "ai", text: "ঠিক আছে, কিছু save করিনি।" })
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        className="fixed right-4 bottom-24 z-50 flex items-center gap-2 rounded-full bg-emerald-600 px-5 py-3.5 text-base font-bold text-white shadow-lg shadow-emerald-900/30 transition hover:bg-emerald-500 lg:right-6 lg:bottom-6"
+        aria-label="AI-কে জিজ্ঞেস করুন"
+      >
+        <Bot className="size-6" aria-hidden="true" />
+        AI-কে জিজ্ঞেস করুন
+      </button>
+
+      {open ? (
+        <section
+          aria-label="AI হিসাব সহকারী"
+          className="fixed inset-x-3 bottom-40 z-50 flex max-h-[70dvh] flex-col overflow-hidden rounded-3xl border border-[#dfe6f0] bg-white shadow-2xl dark:border-[#28364d] dark:bg-[#101a2b] sm:left-auto sm:right-4 sm:w-[26rem] lg:bottom-24"
+        >
+          <header className="flex items-center justify-between bg-emerald-600 px-4 py-3 text-white">
+            <div>
+              <p className="text-base font-bold">🤖 AI হিসাব সহকারী</p>
+              <p className="text-xs opacity-90">
+                আপনার আসল data থেকে উত্তর · entry-তে আগে Confirm
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="rounded-full p-2 hover:bg-white/20"
+              aria-label="বন্ধ করুন"
+            >
+              <X className="size-5" aria-hidden="true" />
+            </button>
+          </header>
+
+          <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto px-3 py-3">
+            {messages.map((message) => (
+              <div
+                key={message.id}
+                className={message.from === "owner" ? "flex justify-end" : "flex justify-start"}
+              >
+                <div
+                  className={
+                    message.from === "owner"
+                      ? "max-w-[85%] rounded-2xl rounded-br-sm bg-emerald-600 px-3.5 py-2.5 text-[15px] leading-relaxed whitespace-pre-line text-white"
+                      : "max-w-[90%] rounded-2xl rounded-bl-sm bg-[#eef3fa] px-3.5 py-2.5 text-[15px] leading-relaxed whitespace-pre-line text-[#16233a] dark:bg-[#1a2942] dark:text-[#e6eefc]"
+                  }
+                >
+                  {message.text}
+                  {message.action && message.actionState === "pending" ? (
+                    <div className="mt-3 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => confirmAction(message)}
+                        className="flex-1 rounded-xl bg-emerald-600 px-4 py-2.5 text-base font-bold text-white hover:bg-emerald-500"
+                      >
+                        ✅ Confirm, save করুন
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => cancelAction(message)}
+                        className="rounded-xl bg-white px-4 py-2.5 text-base font-bold text-rose-600 ring-1 ring-rose-300 hover:bg-rose-50"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : null}
+                  {message.actionState === "done" ? (
+                    <p className="mt-2 text-sm font-bold text-emerald-700">Save হয়ে গেছে ✅</p>
+                  ) : null}
+                  {message.actionState === "cancelled" ? (
+                    <p className="mt-2 text-sm font-bold text-rose-600">Cancel করা হয়েছে</p>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+            {busy ? <p className="text-sm opacity-70">ভাবতেছি…</p> : null}
+          </div>
+
+          <div className="flex flex-wrap gap-1.5 px-3 pb-2">
+            {AI_EXAMPLE_QUESTIONS.map((example) => (
+              <button
+                key={example}
+                type="button"
+                onClick={() => void ask(example)}
+                className="rounded-full bg-emerald-50 px-3 py-1.5 text-[13px] font-semibold text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:text-emerald-100"
+              >
+                {example}
+              </button>
+            ))}
+          </div>
+
+          <form
+            className="flex items-center gap-2 border-t border-[#dfe6f0] px-3 py-2.5 dark:border-[#28364d]"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void ask(input)
+            }}
+          >
+            <input
+              value={input}
+              onChange={(event) => setInput(event.target.value)}
+              placeholder="বাংলায় লিখুন… যেমন: কে টাকা দেয়নি?"
+              className="min-w-0 flex-1 rounded-xl bg-[#f1f5fb] px-3.5 py-3 text-base outline-none ring-emerald-500 focus:ring-2 dark:bg-[#1a2942]"
+              aria-label="AI-কে প্রশ্ন লিখুন"
+            />
+            <button
+              type="submit"
+              disabled={busy || !input.trim()}
+              className="rounded-xl bg-emerald-600 p-3 text-white hover:bg-emerald-500 disabled:opacity-40"
+              aria-label="পাঠান"
+            >
+              <Send className="size-5" aria-hidden="true" />
+            </button>
+          </form>
+        </section>
+      ) : null}
+    </>
+  )
+}

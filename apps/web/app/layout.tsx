@@ -8,6 +8,7 @@ import ToastProvider from "@/components/toast-provider"
 import SyncProvider from "@/components/sync-provider"
 import AppSplash from "@/components/app-splash"
 import ConnectivityStatus from "@/components/connectivity-status"
+import AiAssistant from "@/components/ai/ai-assistant"
 import ServiceWorkerRegister from "@/components/service-worker-register"
 import { cn } from "@workspace/ui/lib/utils";
 
@@ -66,6 +67,7 @@ export default function RootLayout({
               <SyncProvider>
                 {children}
                 <ConnectivityStatus />
+                <AiAssistant />
               </SyncProvider>
               <AppSplash />
               <ServiceWorkerRegister />
