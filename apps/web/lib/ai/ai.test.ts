@@ -133,6 +133,12 @@ test("person search: Bangla name, partial, spelling variation", () => {
   assert.match(answerQuestion("রানার কত due?", data) ?? "", /RANA/)
   assert.match(answerQuestion("bapa-r hisab dao", data) ?? "", /BAPPA/)
   assert.match(answerQuestion("Bappa share কয়টা?", data) ?? "", /share/)
+  // Confident Bangla match: সরাসরি হিসাব, spelling suggest না।
+  const direct = answerQuestion("বাপ্পার হিসাবটা দেখাও", data) ?? ""
+  assert.match(direct, /BAPPA.*পুরো হিসাব/s)
+  assert.doesNotMatch(direct, /আবার জিজ্ঞেস/)
+  // Spelling একটু ভুল হলেও unique match হলে সরাসরি হিসাব।
+  assert.match(answerQuestion("রুনুর হিসাব দাও", data) ?? "", /RANA.*পুরো হিসাব/s)
   // Unknown person: suggest close names instead of silence.
   const missing = answerQuestion("জরিনার হিসাব দাও", data) ?? ""
   assert.match(missing, /পেলাম না|কয়েকজন/)

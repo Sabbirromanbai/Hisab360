@@ -115,6 +115,12 @@ export default function AiAssistant() {
   }
 
   function toggleVoice() {
+    // Button সবসময় visible; browser-এ voice না থাকলে click-এ
+    // সহজ Bangla-তে বুঝিয়ে দাও, চুপ করে থেকো না।
+    if (!("speechSynthesis" in window)) {
+      push({ from: "ai", text: VOICE_UNSUPPORTED_TEXT })
+      return
+    }
     const next = !voiceOn
     voiceOnRef.current = next
     setVoiceOn(next)
@@ -124,6 +130,10 @@ export default function AiAssistant() {
 
   /** Mic button: Bangla voice input (bn-BD), শেষ হলে নিজে নিজে পাঠায়। */
   function toggleListening() {
+    if (busy) {
+      push({ from: "ai", text: "একটু অপেক্ষা করুন, আগের উত্তরটা দিচ্ছি…" })
+      return
+    }
     if (listening) {
       recognitionRef.current?.stop()
       return
@@ -196,15 +206,22 @@ export default function AiAssistant() {
         return
       }
       const facts = answerQuestion(text, data)
-      // হিসাব/greeting প্রশ্ন: facts আসল data থেকে, /api/ai শুধু
-      // সাজিয়ে দেয়। General প্রশ্নে facts null — তখন real AI
-      // (Groq) নিজে উত্তর দেয়, template আটকে দেয় না।
-      let answer = facts ?? AI_FALLBACK_TEXT
+      // হিসাব/greeting প্রশ্ন: আসল data-র উত্তর সরাসরি দেখাও।
+      // Groq দিয়ে সাজাতে গেলে সে মাঝে মাঝে সরাসরি হিসাব না দিয়ে
+      // spelling suggest করে আবার জিজ্ঞেস করতে বলে — তাই facts
+      // থাকলে model-এর হাতে দিও না, সংখ্যাও একদম ঠিক থাকে।
+      if (facts !== null) {
+        push({ from: "ai", text: facts })
+        speak(facts)
+        return
+      }
+      // General প্রশ্ন: real AI (Groq) context সহ উত্তর দেয়।
+      let answer = AI_FALLBACK_TEXT
       try {
         const response = await fetch("/api/ai", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ question: text, facts: facts ?? "", context: buildAiContext(data) }),
+          body: JSON.stringify({ question: text, facts: "", context: buildAiContext(data) }),
         })
         if (response.ok) {
           const json = (await response.json()) as { text?: string | null }
@@ -283,9 +300,9 @@ export default function AiAssistant() {
       {open ? (
         <section
           aria-label="AI হিসাব সহকারী"
-          className="fixed inset-x-3 bottom-40 z-50 flex max-h-[70dvh] flex-col overflow-hidden rounded-3xl border border-[#dfe6f0] bg-white shadow-2xl dark:border-[#28364d] dark:bg-[#101a2b] sm:left-auto sm:right-4 sm:w-[26rem] xl:bottom-24"
+          className="fixed inset-x-3 bottom-36 z-50 flex max-h-[min(70dvh,calc(100dvh-10rem))] flex-col overflow-hidden rounded-3xl border border-[#dfe6f0] bg-white shadow-2xl dark:border-[#28364d] dark:bg-[#101a2b] sm:left-auto sm:right-4 sm:w-[26rem] xl:bottom-24"
         >
-          <header className="flex items-center justify-between bg-emerald-600 px-4 py-3 text-white">
+          <header className="flex shrink-0 items-center justify-between bg-emerald-600 px-4 py-3 text-white">
             <div>
               <p className="text-base font-bold">🤖 AI হিসাব সহকারী</p>
               <p className="text-xs opacity-90">
@@ -296,7 +313,7 @@ export default function AiAssistant() {
               <button
                 type="button"
                 onClick={toggleVoice}
-                className="rounded-full p-2 hover:bg-white/20"
+                className="flex shrink-0 items-center gap-1 rounded-full bg-white/20 px-2.5 py-2 text-sm font-bold ring-1 ring-white/60 hover:bg-white/30"
                 aria-label={voiceOn ? "Voice বন্ধ করুন" : "Voice চালু করুন"}
                 title={voiceOn ? "Voice: চালু" : "Voice: বন্ধ"}
               >
@@ -305,6 +322,7 @@ export default function AiAssistant() {
                 ) : (
                   <VolumeX className="size-5" aria-hidden="true" />
                 )}
+                <span>Voice</span>
               </button>
               <button
                 type="button"
@@ -321,7 +339,9 @@ export default function AiAssistant() {
             </div>
           </header>
 
-          <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto px-3 py-3">
+          {/* min-h-0 না থাকলে messages বড় হলে নিচের mic form
+              panel-এর বাইরে চলে যায় (live-এ mic দেখা যায়নি)। */}
+          <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
             {messages.map((message) => (
               <div
                 key={message.id}
@@ -365,7 +385,7 @@ export default function AiAssistant() {
             {busy ? <p className="text-sm opacity-70">ভাবতেছি…</p> : null}
           </div>
 
-          <div className="flex flex-wrap gap-1.5 px-3 pb-2">
+          <div className="flex shrink-0 flex-wrap gap-1.5 px-3 pb-2">
             {AI_EXAMPLE_QUESTIONS.map((example) => (
               <button
                 key={example}
@@ -379,25 +399,27 @@ export default function AiAssistant() {
           </div>
 
           <form
-            className="flex items-center gap-2 border-t border-[#dfe6f0] px-3 py-2.5 dark:border-[#28364d]"
+            className="flex shrink-0 items-center gap-2 border-t border-[#dfe6f0] px-3 py-2.5 dark:border-[#28364d]"
             onSubmit={(event) => {
               event.preventDefault()
               void ask(input)
             }}
           >
+            {/* Mic button সবসময় visible — browser support না থাকলেও
+                দেখাবে, click-এ সহজ Bangla fallback message আসবে। */}
             <button
               type="button"
               onClick={toggleListening}
-              disabled={busy}
               className={
                 listening
-                  ? "animate-pulse rounded-xl bg-rose-600 p-3 text-white disabled:opacity-40"
-                  : "rounded-xl bg-emerald-50 p-3 text-emerald-700 ring-1 ring-emerald-200 hover:bg-emerald-100 disabled:opacity-40 dark:bg-emerald-900/30 dark:text-emerald-100"
+                  ? "flex shrink-0 animate-pulse items-center gap-1 rounded-xl bg-rose-600 px-3 py-3 text-sm font-bold text-white"
+                  : "flex shrink-0 items-center gap-1 rounded-xl bg-emerald-600 px-3 py-3 text-sm font-bold text-white ring-1 ring-emerald-700 hover:bg-emerald-500"
               }
               aria-label={listening ? "শোনা বন্ধ করুন" : "Voice-এ বলুন"}
               title={listening ? "শুনতেছি… থামাতে চাপুন" : "Voice-এ বলুন"}
             >
               <Mic className="size-5" aria-hidden="true" />
+              <span>{listening ? "শুনছি" : "বলুন"}</span>
             </button>
             <input
               value={input}

@@ -93,11 +93,18 @@ export function nameMatchScore(query: string, candidate: string): number {
     return 72
   }
   // Spelling variation: small edit distance on the whole name or a token.
+  // প্রথম অক্ষর মিলতে হবে, নাহলে অন্য মানুষ ভুল করে মিলে যায়
+  // (জরিনা -> RANA জাতীয় false match আটকাতে)।
   const distance = editDistance(q.replace(/ /g, ""), c.replace(/ /g, ""))
   const longest = Math.max(q.length, c.length)
-  if (distance <= 2 && longest >= 4) return 70 - distance * 8
+  if (distance <= 2 && longest >= 4 && q[0] === c[0]) return 70 - distance * 8
   const tokenDistance = Math.min(
-    ...qTokens.flatMap((token) => cTokens.map((ct) => editDistance(token, ct))),
+    ...qTokens.flatMap((token) =>
+      cTokens
+        .filter((ct) => ct[0] === token[0])
+        .map((ct) => editDistance(token, ct)),
+    ),
+    Number.POSITIVE_INFINITY,
   )
   if (tokenDistance <= 1 && qTokens.some((token) => token.length >= 4)) return 62
   return 0
@@ -110,6 +117,8 @@ const QUESTION_WORDS = new Set([
   "এই", "মাসে", "মাসের", "টাকা", "জমা", "সমিতি", "সমিতির", "ledger",
   "trading", "এর", "র", "টা", "জন", "নামে", "নাম", "search", "find",
   "please", "hisab", "dao", "koto", "kar", "আমাকে", "একটু", "সব", "পুরো", "details", "detail",
+  "হিসাবটা", "তথ্যটা", "দেখান", "বলুন", "জানতে", "চাই", "চাইছি", "আমার",
+  "কেমন", "আছেন", "আছো", "দেন", "করুন", "করেন", "দেখি", "আসলে",
 ])
 
 /**
@@ -123,10 +132,17 @@ export function extractNameQuery(question: string): string {
     .map((token) => token.trim())
     .filter(Boolean)
     .filter((token) => !QUESTION_WORDS.has(token.toLocaleLowerCase()))
-    // Bangla possessive endings: বাপ্পার -> বাপ্পা, রহিমের -> রহিম
-    .map((token) => token.replace(/(ের|র)$/u, (suffix) =>
-      token.length - suffix.length >= 2 ? "" : suffix,
-    ))
+    // Bangla possessive endings: বাপ্পার -> বাপ্পা, রহিমের -> রহিম;
+    // বাপ্পাটা -> বাপ্পা
+    .map((token) =>
+      token
+        .replace(/(ের|র)$/u, (suffix) =>
+          token.length - suffix.length >= 2 ? "" : suffix,
+        )
+        .replace(/(টা|টি|খানা)$/u, (suffix) =>
+          token.length - suffix.length >= 2 ? "" : suffix,
+        ),
+    )
     .filter((token) => token.length >= 2)
   return tokens.join(" ")
 }

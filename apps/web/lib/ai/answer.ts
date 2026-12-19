@@ -198,10 +198,13 @@ export function answerQuestion(rawQuestion: string, data: AiData): string | null
         : []
     const best = matches[0]
     const second = matches[1]
-    if (best && best.score >= 62 && (!second || best.score - second.score >= 8 || best.score >= 88)) {
+    // Confident match (unique best, even with spelling distance):
+    // সরাসরি পুরো হিসাব দাও — spelling suggest করে আবার জিজ্ঞেস
+    // করতে বলা যাবে না। শুধু কাছাকাছি কয়েকজন মিললেই জিজ্ঞেস করো।
+    if (best && best.score >= 54 && (!second || best.score - second.score >= 8 || best.score >= 88)) {
       return personReport(best.name, data, due, month)
     }
-    if (best && best.score >= 62) {
+    if (best && best.score >= 54) {
       const options = matches.slice(0, 4).map((m) => `• ${m.name} (${m.source})`)
       return `“${nameQuery}” নামে কয়েকজন পেলাম, কার হিসাব চান?\n${options.join("\n")}\nপুরো নামটা লিখে জিজ্ঞেস করুন।`
     }
